@@ -47,6 +47,7 @@ public class StatisticsResource extends BaseResource {
     public Stream<Statistics> get(
             @QueryParam("from") Date from, @QueryParam("to") Date to) throws StorageException {
         permissionsService.checkAdmin(getUserId());
+        permissionsService.checkReportRestriction(getUserId(), "statistics");
         return storage.getObjectsStream(Statistics.class, new Request(
                 new Columns.All(),
                 new Condition.Between("captureTime", from, to),
@@ -62,6 +63,7 @@ public class StatisticsResource extends BaseResource {
             @QueryParam("from") Date from, @QueryParam("to") Date to,
             @QueryParam("userId") long userId) throws StorageException {
         permissionsService.checkAdmin(getUserId());
+        permissionsService.checkReportRestriction(getUserId(), "statistics");
         if (to.getTime() - from.getTime() > TimeUnit.DAYS.toMillis(1)) {
             throw new IllegalArgumentException("Time period must not exceed 24 hours");
         }

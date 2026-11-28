@@ -21,8 +21,10 @@ import org.traccar.helper.Hashing;
 import org.traccar.storage.QueryIgnore;
 import org.traccar.storage.StorageName;
 
+import java.util.Collection;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 
 @StorageName("tc_users")
@@ -241,6 +243,27 @@ public class User extends ExtendedModel implements UserRestrictions, Disableable
 
     public void setFixedEmail(boolean fixedEmail) {
         this.fixedEmail = fixedEmail;
+    }
+
+    /**
+     * Returns the list of report types that are individually disabled for this user.
+     * The list is stored as a JSON array in the "disabledReports" user attribute.
+     * An absent or empty list means all reports are permitted.
+     */
+    @JsonIgnore
+    @QueryIgnore
+    public List<String> getDisabledReports() {
+        Object value = getAttributes().get("disabledReports");
+        if (value instanceof Collection<?> collection) {
+            return collection.stream().map(String::valueOf).distinct().sorted().toList();
+        }
+        return List.of();
+    }
+
+    @JsonIgnore
+    @QueryIgnore
+    public boolean hasDisabledReport(String reportType) {
+        return getDisabledReports().contains(reportType);
     }
 
     private String poiLayer;

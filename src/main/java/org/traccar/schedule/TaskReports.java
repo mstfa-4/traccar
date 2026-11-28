@@ -136,6 +136,13 @@ public class TaskReports extends SingleScheduleTask {
 
         ReportMailer reportMailer = injector.getInstance(ReportMailer.class);
         for (User user : users) {
+            /*
+             * Skip users that have the scheduled report or the specific report type
+             * disabled through the per-user "disabledReports" restriction.
+             */
+            if (user.hasDisabledReport("scheduled") || user.hasDisabledReport(report.getType())) {
+                continue;
+            }
             actionLogger.report(null, user.getId(), true, report.getType(), from, to, deviceIds, groupIds);
             reportMailer.sendAsync(user, url.toString());
         }

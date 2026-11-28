@@ -44,6 +44,7 @@ public class AuditResource extends BaseResource {
     public Stream<Action> get(
             @QueryParam("from") Date from, @QueryParam("to") Date to) throws StorageException {
         permissionsService.checkAdmin(getUserId());
+        permissionsService.checkReportRestriction(getUserId(), "audit");
 
         Map<Long, String> userEmailMap;
         try (var stream = storage.getObjectsStream(User.class, new Request(new Columns.All()))) {

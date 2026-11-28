@@ -27,9 +27,13 @@ import org.traccar.model.Device;
 import org.traccar.model.Event;
 import org.traccar.model.LogRecord;
 import org.traccar.model.Position;
+import org.traccar.model.User;
 import org.traccar.session.ConnectionManager;
 import org.traccar.storage.Storage;
 import org.traccar.storage.StorageException;
+import org.traccar.storage.query.Columns;
+import org.traccar.storage.query.Condition;
+import org.traccar.storage.query.Request;
 
 import java.nio.channels.ClosedChannelException;
 import java.util.Collection;
@@ -86,10 +90,28 @@ public class AsyncSocket implements Session.Listener.AutoDemanding, ConnectionMa
         try {
             JsonNode json = objectMapper.readTree(message);
             if (json.hasNonNull("logs")) {
-                includeLogs = json.get("logs").asBoolean();
+                includeLogs = json.get("logs").asBoolean() && !hasDisabledReport("logs");
             }
         } catch (JsonProcessingException e) {
             LOGGER.warn("Socket JSON parsing error", e);
+        }
+    }
+
+    /**
+     * Checks the per-user report restrictions ("disabledReports" attribute) for the
+     * logs report. Users with the logs report disabled must not receive log records.
+     */
+    private boolean hasDisabledReport(String reportType) {
+        if (userId <= 0) {
+            return false;
+        }
+        try {
+            User user = storage.getObject(User.class, new Request(
+                    new Columns.All(), new Condition.Equals("id", userId)));
+            return user != null && user.hasDisabledReport(reportType);
+        } catch (StorageException e) {
+            LOGGER.warn("Failed to load user report restrictions", e);
+            return false;
         }
     }
 

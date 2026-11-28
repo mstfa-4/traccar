@@ -99,6 +99,17 @@ public class PermissionsService {
         }
     }
 
+    public void checkReportRestriction(long userId, String reportType)
+            throws StorageException, SecurityException {
+        User user = getUser(userId);
+        if (!user.getAdministrator() && user.getDisableReports()) {
+            throw new SecurityException("Operation restricted");
+        }
+        if (user.hasDisabledReport(reportType)) {
+            throw new SecurityException("Report access restricted: " + reportType);
+        }
+    }
+
     public void checkEdit(
             long userId, Class<?> clazz, boolean addition, boolean skipReadonly)
             throws StorageException, SecurityException {
@@ -203,6 +214,22 @@ public class PermissionsService {
             } else if (after.getId() > 0) {
                 checkUser(userId, after.getId());
             } else {
+                checkManager(userId);
+            }
+        }
+        /*
+         * Changes to the per-user report permissions ("disabledReports" attribute) are
+         * restricted the same way as the other user restrictions: users cannot modify
+         * their own restrictions, managers can only manage their managed users and
+         * administrators have full access. Anonymous self-registration is allowed to
+         * restrict its own reports, which is harmless.
+         */
+        if (!before.getDisabledReports().equals(after.getDisabledReports())) {
+            if (userId > 0 && userId == after.getId()) {
+                checkAdmin(userId);
+            } else if (after.getId() > 0) {
+                checkUser(userId, after.getId());
+            } else if (userId > 0) {
                 checkManager(userId);
             }
         }

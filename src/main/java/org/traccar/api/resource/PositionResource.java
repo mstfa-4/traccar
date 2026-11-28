@@ -71,14 +71,28 @@ public class PositionResource extends BaseResource {
     @Inject
     private Config config;
 
+    /**
+     * Checks the per-user report permission. Historical position requests made from
+     * report pages pass an explicit "reportType" parameter; requests without it are
+     * treated as the route (positions history) report for backward compatibility.
+     */
+    private void checkReportRestriction(String reportType) throws StorageException, SecurityException {
+        permissionsService.checkReportRestriction(
+                getUserId(), reportType != null && !reportType.isBlank() ? reportType : "route");
+    }
+
     @GET
     public Stream<Position> getJson(
             @QueryParam("deviceId") long deviceId, @QueryParam("id") List<Long> positionIds,
             @QueryParam("geofenceId") long geofenceId, @QueryParam("from") Date from, @QueryParam("to") Date to,
-            @QueryParam("limit") int limit, @QueryParam("offset") int offset)
+            @QueryParam("limit") int limit, @QueryParam("offset") int offset,
+            @QueryParam("reportType") String reportType)
             throws StorageException {
         if (!positionIds.isEmpty()) {
             permissionsService.checkRestriction(getUserId(), UserRestrictions::getDisableReports);
+            if (reportType != null && !reportType.isBlank()) {
+                permissionsService.checkReportRestriction(getUserId(), reportType);
+            }
             var positions = new ArrayList<Position>();
             for (long positionId : positionIds) {
                 Position position = storage.getObject(Position.class, new Request(
@@ -91,6 +105,7 @@ public class PositionResource extends BaseResource {
             permissionsService.checkPermission(Device.class, getUserId(), deviceId);
             if (from != null && to != null) {
                 permissionsService.checkRestriction(getUserId(), UserRestrictions::getDisableReports);
+                checkReportRestriction(reportType);
 
                 Geofence geofence = geofenceId == 0 ? null : storage.getObject(Geofence.class, new Request(
                         new Columns.All(), new Condition.And(
@@ -147,9 +162,11 @@ public class PositionResource extends BaseResource {
     public Response getKml(
             @PathParam("extension") String extension,
             @QueryParam("deviceId") long deviceId, @QueryParam("geofenceId") long geofenceId,
-            @QueryParam("from") Date from, @QueryParam("to") Date to) throws StorageException {
+            @QueryParam("from") Date from, @QueryParam("to") Date to,
+            @QueryParam("reportType") String reportType) throws StorageException {
         permissionsService.checkPermission(Device.class, getUserId(), deviceId);
         permissionsService.checkRestriction(getUserId(), UserRestrictions::getDisableReports);
+        checkReportRestriction(reportType);
         StreamingOutput stream = output -> {
             try {
                 if (extension.equals("kmz")) {
@@ -177,9 +194,11 @@ public class PositionResource extends BaseResource {
     @Produces("text/csv")
     public Response getCsv(
             @QueryParam("deviceId") long deviceId, @QueryParam("geofenceId") long geofenceId,
-            @QueryParam("from") Date from, @QueryParam("to") Date to) throws StorageException {
+            @QueryParam("from") Date from, @QueryParam("to") Date to,
+            @QueryParam("reportType") String reportType) throws StorageException {
         permissionsService.checkPermission(Device.class, getUserId(), deviceId);
         permissionsService.checkRestriction(getUserId(), UserRestrictions::getDisableReports);
+        checkReportRestriction(reportType);
         StreamingOutput stream = output -> {
             try {
                 csvExportProvider.generate(output, getUserId(), deviceId, geofenceId, from, to);
@@ -196,9 +215,11 @@ public class PositionResource extends BaseResource {
     @Produces("application/gpx+xml")
     public Response getGpx(
             @QueryParam("deviceId") long deviceId, @QueryParam("geofenceId") long geofenceId,
-            @QueryParam("from") Date from, @QueryParam("to") Date to) throws StorageException {
+            @QueryParam("from") Date from, @QueryParam("to") Date to,
+            @QueryParam("reportType") String reportType) throws StorageException {
         permissionsService.checkPermission(Device.class, getUserId(), deviceId);
         permissionsService.checkRestriction(getUserId(), UserRestrictions::getDisableReports);
+        checkReportRestriction(reportType);
         StreamingOutput stream = output -> {
             try {
                 gpxExportProvider.generate(output, getUserId(), deviceId, geofenceId, from, to);
