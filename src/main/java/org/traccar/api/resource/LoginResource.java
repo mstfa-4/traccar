@@ -32,14 +32,15 @@ import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.StreamingOutput;
-
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -137,7 +138,7 @@ public class LoginResource extends BaseResource {
     public List<Map<String, Object>> get() throws IOException, StorageException {
         permissionsService.checkAdmin(getUserId());
 
-        List<Map<String, Object>> result = new java.util.ArrayList<>();
+        List<Map<String, Object>> result = new ArrayList<>();
         File[] files = getLoginDirectory().listFiles((dir, name) -> isAllowedExtension(name));
         if (files != null) {
             Arrays.sort(files, Comparator.comparingLong(File::lastModified).reversed());
@@ -145,7 +146,7 @@ public class LoginResource extends BaseResource {
                 Map<String, Object> item = new LinkedHashMap<>();
                 item.put("name", file.getName());
                 item.put("size", file.length());
-                item.put("date", new java.util.Date(file.lastModified()));
+                item.put("date", new Date(file.lastModified()));
                 result.add(item);
             }
         }
