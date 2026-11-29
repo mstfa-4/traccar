@@ -26,6 +26,7 @@ import org.traccar.reports.CombinedReportProvider;
 import org.traccar.reports.DevicesReportProvider;
 import org.traccar.reports.EventsReportProvider;
 import org.traccar.reports.GeofenceReportProvider;
+import org.traccar.reports.PerformanceReportProvider;
 import org.traccar.reports.RouteReportProvider;
 import org.traccar.reports.StopsReportProvider;
 import org.traccar.reports.SummaryReportProvider;
@@ -34,6 +35,7 @@ import org.traccar.reports.common.ReportExecutor;
 import org.traccar.reports.common.ReportMailer;
 import org.traccar.reports.model.CombinedReportItem;
 import org.traccar.reports.model.GeofenceReportItem;
+import org.traccar.reports.model.PerformanceReportItem;
 import org.traccar.reports.model.StopReportItem;
 import org.traccar.reports.model.SummaryReportItem;
 import org.traccar.reports.model.TripReportItem;
@@ -91,6 +93,9 @@ public class ReportResource extends SimpleObjectResource<Report> {
 
     @Inject
     private GeofenceReportProvider geofenceReportProvider;
+
+    @Inject
+    private PerformanceReportProvider performanceReportProvider;
 
     @Inject
     private RouteReportProvider routeReportProvider;
@@ -202,6 +207,48 @@ public class ReportResource extends SimpleObjectResource<Report> {
         checkReportRestriction("combined");
         actionLogger.report(request, getUserId(), false, "combined", from, to, deviceIds, groupIds);
         return combinedReportProvider.getObjects(getUserId(), deviceIds, groupIds, from, to);
+    }
+
+    @Path("performance")
+    @GET
+    public Collection<PerformanceReportItem> getPerformance(
+            @QueryParam("deviceId") List<Long> deviceIds,
+            @QueryParam("groupId") List<Long> groupIds,
+            @QueryParam("from") Date from,
+            @QueryParam("to") Date to) throws StorageException {
+        permissionsService.checkRestriction(getUserId(), UserRestrictions::getDisableReports);
+        checkReportRestriction("performance");
+        actionLogger.report(request, getUserId(), false, "performance", from, to, deviceIds, groupIds);
+        return performanceReportProvider.getObjects(getUserId(), deviceIds, groupIds, from, to);
+    }
+
+    @Path("performance")
+    @GET
+    @Produces(EXCEL)
+    public Response getPerformanceExcel(
+            @QueryParam("deviceId") List<Long> deviceIds,
+            @QueryParam("groupId") List<Long> groupIds,
+            @QueryParam("from") Date from,
+            @QueryParam("to") Date to,
+            @QueryParam("mail") boolean mail) throws StorageException {
+        permissionsService.checkRestriction(getUserId(), UserRestrictions::getDisableReports);
+        checkReportRestriction("performance");
+        return executeReport(getUserId(), mail, stream -> {
+            actionLogger.report(request, getUserId(), false, "performance", from, to, deviceIds, groupIds);
+            performanceReportProvider.getExcel(stream, getUserId(), deviceIds, groupIds, from, to);
+        });
+    }
+
+    @Path("performance/{type:xlsx|mail}")
+    @GET
+    @Produces(EXCEL)
+    public Response getPerformanceExcelMail(
+            @QueryParam("deviceId") List<Long> deviceIds,
+            @QueryParam("groupId") final List<Long> groupIds,
+            @QueryParam("from") Date from,
+            @QueryParam("to") Date to,
+            @PathParam("type") String type) throws StorageException {
+        return getPerformanceExcel(deviceIds, groupIds, from, to, type.equals("mail"));
     }
 
     @Path("route")

@@ -70,3 +70,30 @@
 - `GET /api/alerts?read=true` — تاریخچه اعلانات
 - `POST /api/alerts/{id}/read` — خوانده‌شده کردن یک اعلان
 - `POST /api/alerts/readall` — خوانده‌شده کردن همه اعلان‌ها
+
+---
+
+# به‌روزرسانی ۱۴۰۵/۰۹/۰۸ — گزارش «عملکرد» (Performance)
+
+## درخواست — گزارش جدید «عملکرد» در صفحه گزارشات وب (بلافاصله پس از «ترکیبی»)
+
+### سرور (Traccar)
+
+| فایل | نوع تغییر | شرح |
+| --- | --- | --- |
+| `src/main/java/org/traccar/reports/model/PerformanceReportItem.java` | جدید | مدل سطر گزارش عملکرد: `deviceId`، `deviceName`، `imei` (شناسه یکتا)، `groupName`، `startTime`/`endTime` (از/تا تاریخ)، `movingDuration`، `idleDuration`، `stopDuration`، `noDataDuration` (همه میلی‌ثانیه)، `powerOnDuration` (getter محاسباتی = حرکت + درجا)، `distance` (متر)، `averageSpeed` و `maxSpeed` (نات) |
+| `src/main/java/org/traccar/reports/PerformanceReportProvider.java` | جدید | محاسبه‌ی آمار فعالیت هر دستگاه در بازه انتخابی از روی دنباله‌ی موقعیت‌ها: فاصله‌های بی‌داده (بدون هیچ رکورد دریافتی؛ فاصله‌ی بزرگ‌تر از آستانه‌ی `report.trip.minimalNoDataDuration` — پیش‌فرض ۱ ساعت — به‌همراه ابتدای بازه تا اولین موقعیت و آخرین موقعیت تا انتهای بازه) → «بدون داده»؛ فاصله‌ی بین دو رکورد پیوسته که دستگاه داده می‌فرستاده ولی `ignition=false` بوده → «توقف (خاموش)»؛ در غیر این صورت دستگاه «روشن» بوده و بر اساس `motion` یا سرعت مثبت → «حرکت» یا «درجا»؛ مسافت از اختلاف کیلومترشمار (`odometer`/`totalDistance`) یا محاسبه‌ی سروری؛ میانگین سرعت = مسافت ÷ مدت حرکت؛ حداکثر سرعت = بیشینه‌ی سرعت رکوردها. برای هر دستگاه انتخاب‌شده حتی بدون هیچ داده‌ای یک سطر کامل ساخته می‌شود (کل بازه «بدون داده») |
+| `src/main/java/org/traccar/api/resource/ReportResource.java` | ویرایش | اندپوینت‌های جدید `GET api/reports/performance` (JSON)، `GET api/reports/performance/xlsx` و `GET api/reports/performance/mail` (اکسل/ایمیل). هر سه مشمول محدودیت سراسری گزارش‌ها و **مجوز اختصاصی `performance`** هستند (`checkReportRestriction("performance")`) |
+| `templates/export/performance.xlsx` | جدید | قالب jxls خروجی اکسل (کلون استاندارد `summary.xlsx`): عنوان Performance، بازه گزارش، ستون‌های Device، From Date، To Date، Group، IMEI، Moving/Idle/Power-on/Stop/No-data Duration (قالب زمانی `[h]:mm`)، Distance و Average/Max Speed بر اساس واحدهای کاربر |
+
+### نکات
+
+- سیستم مجوز گزارش‌ها (`disabledReports` در attributes کاربر) از قبل عمومی است؛ برای گزارش عملکرد کلید `performance` سمت سرور چک می‌شود و کلید یکسان سمت وب (`REPORT_TYPES`) سوییچ «عملکرد» را در ویرایش کاربر برای مدیر فعال می‌کند. هیچ تغییر دیتابیسی لازم نیست (attribute کاربر ذخیره می‌شود).
+- آستانه‌ی «بدون داده» قابل تغییر است: attribute دستگاه/گروه/کاربر/سرور `report.trip.minimalNoDataDuration` (ثانیه؛ پیش‌فرض ۳۶۰۰).
+- برای دستگاه‌هایی که attribute `ignition` نمی‌فرستند، ستون «توقف» صفر می‌ماند و همه‌ی زمان‌های بدون حرکت «درجا» محاسبه می‌شود.
+
+## استقرار
+
+1. **سرور:** بیلد با `./gradlew installDist` (یا ساخت نصب‌کننده مطابق روال خودتان) و جایگزینی نسخه فعلی؛ قالب جدید `templates/export/performance.xlsx` در کنار سایر قالب‌ها قرار می‌گیرد.
+2. **وب:** اجرای `npm ci` و سپس `npm run build` و قرار دادن خروجی پوشه `build` به‌جای نسخه قبلی.
+3. هیچ تغییر دستی دیتابیس لازم نیست.
