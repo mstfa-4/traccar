@@ -100,6 +100,15 @@ public class SecurityRequestFilter implements ContainerRequestFilter {
             Method method = resourceInfo.getResourceMethod();
             if (!method.isAnnotationPresent(PermitAll.class)) {
                 Response.ResponseBuilder responseBuilder = Response.status(Response.Status.UNAUTHORIZED);
+                /*
+                 * پاسخ ۴۰۱ نباید توسط مرورگر یا CDN (سیاست «SMART» لبه‌های WCDN)
+                 * در کش ذخیره شود؛ در غیر این صورت پس از ورود کاربر، لبه CDN همچنان
+                 * ۴۰۱ قدیمی را برای همان URL پاسخ می‌داد و تمام صفحات خطای ۴۰۱
+                 * می‌گرفتند. این هدر در ApiResponseCacheFilter هم به‌صورت سراسری
+                 * تنظیم می‌شود؛ اینجا برای اطمینان کامل روی خود پاسخ ۴۰۱ اعمال می‌شود.
+                 */
+                responseBuilder.header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+                responseBuilder.header("Pragma", "no-cache");
                 String accept = request.getHeader("Accept");
                 if (accept != null && accept.contains("text/html")) {
                     responseBuilder.header("WWW-Authenticate", "Basic realm=\"api\"");

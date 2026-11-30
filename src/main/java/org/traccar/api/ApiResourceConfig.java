@@ -35,7 +35,8 @@ public final class ApiResourceConfig {
                 DateParameterConverterProvider.class,
                 SecurityRequestFilter.class,
                 ResourceErrorHandler.class,
-                StreamWriter.class);
+                StreamWriter.class,
+                ApiResponseCacheFilter.class);
         resourceConfig.packages(ServerResource.class.getPackage().getName());
         return resourceConfig;
     }
