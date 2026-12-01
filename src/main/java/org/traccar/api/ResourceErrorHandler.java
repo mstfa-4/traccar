@@ -15,11 +15,15 @@
  */
 package org.traccar.api;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.traccar.config.Config;
 import org.traccar.config.Keys;
 
 import jakarta.inject.Inject;
 import jakarta.ws.rs.WebApplicationException;
+import jakarta.ws.rs.container.ContainerRequestContext;
+import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.ext.ExceptionMapper;
 import java.io.PrintWriter;
@@ -28,6 +32,11 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 
 public class ResourceErrorHandler implements ExceptionMapper<Exception> {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger(ResourceErrorHandler.class);
+
+    @Context
+    private ContainerRequestContext requestContext;
 
     private final boolean showStackTraces;
 
@@ -60,6 +69,14 @@ public class ResourceErrorHandler implements ExceptionMapper<Exception> {
         if (throwable instanceof WebApplicationException webException) {
             return Response.fromResponse(webException.getResponse()).entity(message).build();
         } else {
+            /*
+             * هر استثنای پیش‌بینی‌نشده به ۴۰۰ تبدیل می‌شود؛ بدون لاگ، علت
+             * واقعی فقط در بدنهٔ پاسخ قابل دیدن بود. اکنون در لاگ سرور هم
+             * همراه با مسیر درخواست ثبت می‌شود تا عیب‌یابی ساده شود.
+             */
+            LOGGER.warn("Unhandled API exception for {}: {}",
+                    requestContext != null ? requestContext.getUriInfo().getRequestUri() : "?",
+                    throwable.getMessage(), throwable);
             return Response.status(Response.Status.BAD_REQUEST).entity(message).build();
         }
     }

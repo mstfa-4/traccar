@@ -52,7 +52,13 @@ import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.text.SimpleDateFormat;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.Date;
 import java.util.Locale;
 
@@ -193,7 +199,21 @@ public class SessionResource extends BaseResource {
     @Path("token")
     @POST
     public String requestToken(
-            @FormParam("expiration") Date expiration) throws StorageException, GeneralSecurityException, IOException {
+            @QueryParam("expiration") String expirationParam)
+            throws StorageException, GeneralSecurityException, IOException {
+        /*
+         * تاریخ انقضا از سه راه پذیرفته می‌شود تا هیچ کلاینتی (وب، اپ موبایل،
+         * اسکریپت) با خطای ۴۰۰ مواجه نشود:
+         * ۱) پارامتر کوئری «expiration»؛
+         * ۲) بدنهٔ فرم (application/x-www-form-urlencoded) با همان کلید؛
+         * ۳) درخواست بدون بدنه و بدون Content-Type (فراخوانی اتصال سوکت در
+         *    کلاینت وب) که قبلاً باعث IllegalStateException در Jersey و در
+         *    نتیجه پاسخ ۴۰۰ می‌شد.
+         */
+        Date expiration = parseExpiration(expirationParam);
+        if (expiration == null) {
+            expiration = parseExpiration(readFormExpiration());
+        }
         Date currentExpiration = getUserPrincipal().getExpiration();
         if (currentExpiration != null && (expiration == null || currentExpiration.before(expiration))) {
             expiration = currentExpiration;
@@ -202,6 +222,48 @@ public class SessionResource extends BaseResource {
         TokenManager.TokenData data = tokenManager.decodeToken(token);
         actionLogger.token(request, getUserId(), data.getId());
         return token;
+    }
+
+    private String readFormExpiration() throws IOException {
+        String contentType = request.getHeader("Content-Type");
+        if (contentType == null
+                || !contentType.toLowerCase(Locale.ROOT).contains(MediaType.APPLICATION_FORM_URLENCODED)) {
+            return null;
+        }
+        byte[] body = request.getInputStream().readAllBytes();
+        if (body.length == 0) {
+            return null;
+        }
+        for (String pair : new String(body, StandardCharsets.UTF_8).split("&")) {
+            String[] keyValue = pair.split("=", 2);
+            if (keyValue.length == 2
+                    && "expiration".equals(URLDecoder.decode(keyValue[0], StandardCharsets.UTF_8))) {
+                return URLDecoder.decode(keyValue[1], StandardCharsets.UTF_8);
+            }
+        }
+        return null;
+    }
+
+    private static Date parseExpiration(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return Date.from(OffsetDateTime.parse(value.trim()).toInstant());
+        } catch (DateTimeParseException e) {
+            // try next format
+        }
+        try {
+            return Date.from(Instant.parse(value.trim()));
+        } catch (DateTimeParseException e) {
+            // try next format
+        }
+        try {
+            return new SimpleDateFormat(
+                    "EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US).parse(value.trim());
+        } catch (java.text.ParseException e) {
+            return null;
+        }
     }
 
     @Path("token/revoke")
