@@ -17,7 +17,7 @@
     <entry key='external.api.enabled'>true</entry>
     <entry key='external.api.key'>keyhan_ec970cdaaa41693c0c7f05b8</entry>
     <entry key='external.api.secret'>3af62f4c9c3c553ce7fe638e2e727eab00b7e41415eac8cc0a977863d4d301f4</entry>
-    <entry key='external.api.allowedIps'>178.239.158.67</entry>
+    <entry key='external.api.allowedIps'></entry>
     <entry key='external.api.windowSeconds'>300</entry>
     <entry key='external.api.maxMachines'>200</entry>
     <entry key='external.api.rateLimit'>60</entry>
