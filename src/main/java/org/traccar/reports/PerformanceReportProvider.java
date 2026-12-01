@@ -179,6 +179,24 @@ public class PerformanceReportProvider {
         return result;
     }
 
+    /**
+     * Same computation as {@link #getObjects(long, Collection, Collection, Date, Date)}
+     * but for an explicit device list, without any user permission filtering.
+     * Intended for the trusted machine-to-machine external API
+     * (Keyhan integration) which performs its own authentication and resolves
+     * devices by machine coding / IMEI directly.
+     */
+    public Collection<PerformanceReportItem> getObjectsByDevices(
+            Collection<Device> devices, Date from, Date to) throws StorageException {
+        reportUtils.checkPeriodLimit(from, to);
+
+        ArrayList<PerformanceReportItem> result = new ArrayList<>();
+        for (Device device : devices) {
+            result.add(calculateDeviceResult(device, null, from, to));
+        }
+        return result;
+    }
+
     public void getExcel(OutputStream outputStream,
             long userId, Collection<Long> deviceIds, Collection<Long> groupIds,
             Date from, Date to) throws StorageException, IOException {

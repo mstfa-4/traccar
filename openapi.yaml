@@ -81,7 +81,148 @@ tags:
     description: Password reset flow
   - name: Stream
     description: Live video streaming
+  - name: External
+    description: Keyhan machine-to-machine integration (API key + HMAC-SHA256 signed requests)
 paths:
+  /external/status:
+    get:
+      operationId: getExternalStatus
+      summary: External API connectivity self-check
+      description: >
+        Keyhan integration endpoint. Requires the external API headers
+        (X-Api-Key, X-Timestamp, X-Nonce, X-Signature) signed with the shared
+        secret over an empty body. Returns server time when the credentials
+        are valid.
+      tags:
+        - External
+      security: []
+      responses:
+        '200':
+          description: Authentication succeeded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  service:
+                    type: string
+                  time:
+                    type: integer
+                    format: int64
+        '401':
+          description: Authentication failed
+          content: {}
+        '403':
+          description: HTTPS required or source IP not allowed
+          content: {}
+        '429':
+          description: Rate limit exceeded
+          content: {}
+        '503':
+          description: External API disabled or not configured
+          content: {}
+  /external/performance:
+    post:
+      operationId: getExternalPerformance
+      summary: Batch performance report by machine coding (Keyhan)
+      description: >
+        Returns the same statistics as GET /api/reports/performance for the
+        requested machines (by koding/imei) over one calendar day. Requires
+        the external API headers (X-Api-Key, X-Timestamp, X-Nonce,
+        X-Signature) signed with the shared secret over the raw body.
+      tags:
+        - External
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - date
+                - machines
+              properties:
+                date:
+                  type: string
+                  format: date
+                  description: Calendar date (yyyy-MM-dd) in the target time zone
+                timezone:
+                  type: string
+                  description: IANA time zone, external.api.timezone (Asia/Tehran) by default
+                machines:
+                  type: array
+                  maxItems: 200
+                  items:
+                    type: object
+                    properties:
+                      koding:
+                        type: string
+                        description: Machine coding (کدینگ ماشین)
+                      imei:
+                        type: string
+                        description: Optional tracker IMEI (device uniqueId) for deterministic resolution
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  date:
+                    type: string
+                  timezone:
+                    type: string
+                  from:
+                    type: string
+                    format: date-time
+                  to:
+                    type: string
+                    format: date-time
+                  total:
+                    type: integer
+                  found:
+                    type: integer
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        koding:
+                          type: string
+                        imei:
+                          type: string
+                        found:
+                          type: boolean
+                        deviceId:
+                          type: integer
+                          format: int64
+                        deviceName:
+                          type: string
+                        error:
+                          type: string
+                        performance:
+                          $ref: '#/components/schemas/PerformanceReportItem'
+        '400':
+          description: Invalid payload
+          content: {}
+        '401':
+          description: Authentication failed
+          content: {}
+        '403':
+          description: HTTPS required or source IP not allowed
+          content: {}
+        '429':
+          description: Rate limit exceeded
+          content: {}
+        '503':
+          description: External API disabled or not configured
+          content: {}
   /audit:
     get:
       operationId: getAudit
@@ -3993,6 +4134,47 @@ paths:
           content: {}
 components:
   schemas:
+    PerformanceReportItem:
+      type: object
+      description: One row of the "Performance" report (durations in milliseconds, distance in meters, speeds in knots)
+      properties:
+        deviceId:
+          type: integer
+          format: int64
+        deviceName:
+          type: string
+        imei:
+          type: string
+        groupName:
+          type: string
+        startTime:
+          type: string
+          format: date-time
+        endTime:
+          type: string
+          format: date-time
+        movingDuration:
+          type: integer
+          format: int64
+        idleDuration:
+          type: integer
+          format: int64
+        powerOnDuration:
+          type: integer
+          format: int64
+          description: movingDuration + idleDuration
+        stopDuration:
+          type: integer
+          format: int64
+        noDataDuration:
+          type: integer
+          format: int64
+        distance:
+          type: number
+        averageSpeed:
+          type: number
+        maxSpeed:
+          type: number
     ShareLink:
       type: object
       properties:

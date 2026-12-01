@@ -9,4 +9,20 @@
     <entry key='database.user'>sa</entry>
     <entry key='database.password' />
 
+    <!-- ============================================================
+         Keyhan integration (machine-to-machine external API).
+         Uncomment and fill the values below, then restart the server.
+         Keyhan side must use the very same key and secret.
+         ============================================================
+    <entry key='external.api.enabled'>true</entry>
+    <entry key='external.api.key'>CHANGE_ME_KEYHAN_API_KEY</entry>
+    <entry key='external.api.secret'>CHANGE_ME_STRONG_RANDOM_SECRET</entry>
+    <entry key='external.api.allowedIps'></entry>
+    <entry key='external.api.windowSeconds'>300</entry>
+    <entry key='external.api.maxMachines'>200</entry>
+    <entry key='external.api.rateLimit'>60</entry>
+    <entry key='external.api.allowHttp'>false</entry>
+    <entry key='external.api.timezone'>Asia/Tehran</entry>
+    -->
+
 </properties>

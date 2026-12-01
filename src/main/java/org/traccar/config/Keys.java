@@ -1015,6 +1015,82 @@ public final class Keys {
             List.of(KeyType.CONFIG));
 
     /**
+     * Enables the machine-to-machine "external" API used by the Keyhan system to pull
+     * performance reports by machine coding. Disabled unless explicitly turned on.
+     */
+    public static final ConfigKey<Boolean> EXTERNAL_API_ENABLED = new BooleanConfigKey(
+            "external.api.enabled",
+            List.of(KeyType.CONFIG),
+            false);
+
+    /**
+     * Public identifier of the Keyhan integration. Sent by the client in the X-Api-Key header.
+     */
+    public static final ConfigKey<String> EXTERNAL_API_KEY = new StringConfigKey(
+            "external.api.key",
+            List.of(KeyType.CONFIG));
+
+    /**
+     * Shared secret used to compute the HMAC-SHA256 request signature. Must match the
+     * secret configured on the Keyhan side and must never be sent over the wire.
+     */
+    public static final ConfigKey<String> EXTERNAL_API_SECRET = new StringConfigKey(
+            "external.api.secret",
+            List.of(KeyType.CONFIG));
+
+    /**
+     * Optional comma-separated allow-list of source IP addresses (or CIDR ranges) permitted
+     * to call the external API. Empty means every IP is accepted (authentication still applies).
+     */
+    public static final ConfigKey<String> EXTERNAL_API_ALLOWED_IPS = new StringConfigKey(
+            "external.api.allowedIps",
+            List.of(KeyType.CONFIG));
+
+    /**
+     * Maximum allowed clock drift in seconds between the X-Timestamp header and server time.
+     * Older or newer requests are rejected to prevent replay attacks.
+     */
+    public static final ConfigKey<Integer> EXTERNAL_API_WINDOW_SECONDS = new IntegerConfigKey(
+            "external.api.windowSeconds",
+            List.of(KeyType.CONFIG),
+            300);
+
+    /**
+     * Maximum number of machines that can be requested in a single external API call.
+     */
+    public static final ConfigKey<Integer> EXTERNAL_API_MAX_MACHINES = new IntegerConfigKey(
+            "external.api.maxMachines",
+            List.of(KeyType.CONFIG),
+            200);
+
+    /**
+     * Maximum number of external API requests per minute from a single IP address.
+     * Additional requests are rejected with 429 responses.
+     */
+    public static final ConfigKey<Integer> EXTERNAL_API_RATE_LIMIT = new IntegerConfigKey(
+            "external.api.rateLimit",
+            List.of(KeyType.CONFIG),
+            60);
+
+    /**
+     * Allow plain HTTP requests to the external API. Production deployments behind TLS
+     * termination proxies should keep this false and forward the HTTPS indicator instead.
+     */
+    public static final ConfigKey<Boolean> EXTERNAL_API_ALLOW_HTTP = new BooleanConfigKey(
+            "external.api.allowHttp",
+            List.of(KeyType.CONFIG),
+            false);
+
+    /**
+     * Default time zone used to resolve a calendar date (yyyy-MM-dd) into the
+     * [00:00, next day 00:00) performance window. Defaults to Tehran.
+     */
+    public static final ConfigKey<String> EXTERNAL_API_TIMEZONE = new StringConfigKey(
+            "external.api.timezone",
+            List.of(KeyType.CONFIG),
+            "Asia/Tehran");
+
+    /**
      * Maximum number of failed login attempts before the account gets blocked and the source IP address
      * gets temporarily blocked. The blocked account can only be unblocked by an administrator.
      */
