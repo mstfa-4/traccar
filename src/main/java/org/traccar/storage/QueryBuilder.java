@@ -180,7 +180,15 @@ public final class QueryBuilder implements AutoCloseable {
                 }
             }
         } catch (Throwable e) {
-            LOGGER.warn("Set object error", e);
+            /*
+             * خطای اتصال پارامترها نباید بی‌صدا بلعیده شود: قبلاً در این نقطه فقط
+             * یک هشدار لاگ می‌شد و اجرای کوئری با پارامترهای ناقص ادامه پیدا
+             * می‌کرد؛ نتیجه‌اش شکست مبهم SQL یا گم‌شدن ساکتِ مقادیر (مثلاً
+             * attributes دستگاه مانند «کدینگ») بود. مطابق نسخه بالادستی Traccar،
+             * خطا به SQLException تبدیل و بالا پرتاب می‌شود تا درخواست ذخیره با
+             * پیام خطای روشن شکست بخورد و داده ناقص روی پایگاه داده نوشته نشود.
+             */
+            throw new SQLException("Failed to bind " + object.getClass().getSimpleName(), e);
         }
     }
 
