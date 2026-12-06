@@ -53,6 +53,8 @@ import java.util.regex.Pattern;
  * section "تنظیمات login").
  *
  * The web client stores the selected file names in the server attributes:
+ *   login.header.windows.file   image displayed above the login form (desktop)
+ *   login.header.mobile.file    image displayed above the login form (mobile)
  *   login.paper.windows.file    background of the login Paper (desktop)
  *   login.paper.mobile.file     background of the login Paper (mobile)
  *   login.sidebar.windows.file  background of the login sidebar (desktop)
