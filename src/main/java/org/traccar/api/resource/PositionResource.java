@@ -29,6 +29,7 @@ import org.traccar.reports.GpxExportProvider;
 import org.traccar.reports.KmlExportProvider;
 import org.traccar.storage.StorageException;
 import org.traccar.storage.query.Columns;
+import org.traccar.storage.query.Order;
 import org.traccar.storage.query.Condition;
 import org.traccar.storage.query.Request;
 
@@ -79,6 +80,19 @@ public class PositionResource extends BaseResource {
     private void checkReportRestriction(String reportType) throws StorageException, SecurityException {
         permissionsService.checkReportRestriction(
                 getUserId(), reportType != null && !reportType.isBlank() ? reportType : "route");
+    }
+
+    @GET
+    @Path("first")
+    public Position getFirst(@QueryParam("deviceId") long deviceId) throws StorageException {
+        if (deviceId <= 0) {
+            throw new WebApplicationException(Response.Status.BAD_REQUEST);
+        }
+        permissionsService.checkPermission(Device.class, getUserId(), deviceId);
+        return storage.getObject(Position.class, new Request(
+                new Columns.All(),
+                new Condition.Equals("deviceId", deviceId),
+                new Order("serverTime", false, 1)));
     }
 
     @GET
