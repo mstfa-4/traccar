@@ -124,8 +124,14 @@ public abstract class BaseObjectResource<T extends BaseModel> extends BaseResour
             } else if (before.getBlocked() && !after.getBlocked()) {
                 loginProtectionService.resetAccount(after.getEmail());
             }
-            skipReadonly = permissionsService.getUser(getUserId())
-                    .compare(after, "notificationTokens", "termsAccepted");
+            /*
+             * Users may update their own appearance preferences even when the account or server
+             * is read-only. This exception is limited to these two presentation attributes; other
+             * profile and account changes remain subject to the normal read-only restriction.
+             */
+            skipReadonly = permissionsService.getUser(getUserId()).compare(
+                    after, "notificationTokens", "termsAccepted", "themeSelection", "themeColors",
+                    "palette", "themeMode");
         }
 
         permissionsService.checkEdit(getUserId(), entity, false, skipReadonly);
