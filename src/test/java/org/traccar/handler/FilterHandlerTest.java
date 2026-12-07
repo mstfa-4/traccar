@@ -98,4 +98,61 @@ public class FilterHandlerTest extends BaseTest {
 
     }
 
+    @Test
+    public void testDuplicateFilteringEnabledByDefault() {
+        var device = mock(Device.class);
+        when(device.getAttributes()).thenReturn(new HashMap<>());
+        var config = mock(Config.class);
+        var cacheManager = mock(CacheManager.class);
+        when(cacheManager.getConfig()).thenReturn(config);
+        when(cacheManager.getObject(any(), anyLong())).thenReturn(device);
+
+        FilterHandler handler = new FilterHandler(cacheManager, null);
+        Date fixTime = new Date(1_700_000_000_000L);
+        Position previous = createPosition(fixTime, true, 12);
+        when(cacheManager.getPosition(0)).thenReturn(previous);
+
+        Position repeated = createPosition(fixTime, true, 12);
+        assertTrue(handler.filter(repeated));
+    }
+
+    @Test
+    public void testDuplicateWithChangedAttributeIsRetained() {
+        var device = mock(Device.class);
+        when(device.getAttributes()).thenReturn(new HashMap<>());
+        var config = mock(Config.class);
+        var cacheManager = mock(CacheManager.class);
+        when(cacheManager.getConfig()).thenReturn(config);
+        when(cacheManager.getObject(any(), anyLong())).thenReturn(device);
+
+        FilterHandler handler = new FilterHandler(cacheManager, null);
+        Date fixTime = new Date(1_700_000_000_000L);
+        Position previous = createPosition(fixTime, true, 12);
+        previous.addAttribute("batteryLevel", 70);
+        when(cacheManager.getPosition(0)).thenReturn(previous);
+
+        Position repeated = createPosition(fixTime, true, 12);
+        repeated.addAttribute("batteryLevel", 69);
+        assertFalse(handler.filter(repeated));
+    }
+
+    @Test
+    public void testDuplicateWithNewAttributeIsRetained() {
+        var device = mock(Device.class);
+        when(device.getAttributes()).thenReturn(new HashMap<>());
+        var config = mock(Config.class);
+        var cacheManager = mock(CacheManager.class);
+        when(cacheManager.getConfig()).thenReturn(config);
+        when(cacheManager.getObject(any(), anyLong())).thenReturn(device);
+
+        FilterHandler handler = new FilterHandler(cacheManager, null);
+        Date fixTime = new Date(1_700_000_000_000L);
+        Position previous = createPosition(fixTime, true, 12);
+        when(cacheManager.getPosition(0)).thenReturn(previous);
+
+        Position repeated = createPosition(fixTime, true, 12);
+        repeated.addAttribute("batteryLevel", 87);
+        assertFalse(handler.filter(repeated));
+    }
+
 }

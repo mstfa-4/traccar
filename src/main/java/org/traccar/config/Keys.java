@@ -1838,11 +1838,12 @@ public final class Keys {
             List.of(KeyType.CONFIG, KeyType.DEVICE));
 
     /**
-     * Filter duplicate records (duplicates are detected by time value).
+     * Filter repeated GPS fixes when time, position and incoming attributes are unchanged.
      */
     public static final ConfigKey<Boolean> FILTER_DUPLICATE = new BooleanConfigKey(
             "filter.duplicate",
-            List.of(KeyType.CONFIG, KeyType.DEVICE));
+            List.of(KeyType.CONFIG, KeyType.DEVICE),
+            true);
 
     /**
      * Filter messages that do not have GPS location. If they are not filtered, they will include the last known

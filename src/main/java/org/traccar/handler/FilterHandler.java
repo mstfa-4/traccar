@@ -60,9 +60,23 @@ public class FilterHandler extends BasePositionHandler {
 
     private boolean filterDuplicate(Position position, Position last) {
         Boolean filterDuplicate = AttributeUtil.lookup(cacheManager, Keys.FILTER_DUPLICATE, position.getDeviceId());
-        if (Boolean.TRUE.equals(filterDuplicate) && last != null && position.getFixTime().equals(last.getFixTime())) {
-            for (String key : position.getAttributes().keySet()) {
-                if (!last.hasAttribute(key)) {
+        if (Boolean.TRUE.equals(filterDuplicate) && last != null
+                && position.getFixTime().equals(last.getFixTime())) {
+            // A repeated fix time is only a duplicate when the location and all
+            // attributes present in the new packet are unchanged. Trackers can
+            // legitimately update telemetry (for example ignition or battery)
+            // without obtaining a new GPS fix, and those packets must be stored.
+            if (Double.compare(position.getLatitude(), last.getLatitude()) != 0
+                    || Double.compare(position.getLongitude(), last.getLongitude()) != 0
+                    || Double.compare(position.getSpeed(), last.getSpeed()) != 0
+                    || Double.compare(position.getCourse(), last.getCourse()) != 0
+                    || Double.compare(position.getAltitude(), last.getAltitude()) != 0
+                    || Double.compare(position.getAccuracy(), last.getAccuracy()) != 0
+                    || position.getValid() != last.getValid()) {
+                return false;
+            }
+            for (var entry : position.getAttributes().entrySet()) {
+                if (!Objects.equals(entry.getValue(), last.getAttributes().get(entry.getKey()))) {
                     return false;
                 }
             }
