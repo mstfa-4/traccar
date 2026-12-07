@@ -58,31 +58,43 @@ public class FilterHandler extends BasePositionHandler {
         return Boolean.TRUE.equals(filterZero) && position.getLatitude() == 0.0 && position.getLongitude() == 0.0;
     }
 
-    private boolean filterDuplicate(Position position, Position last) {
-        Boolean filterDuplicate = AttributeUtil.lookup(cacheManager, Keys.FILTER_DUPLICATE, position.getDeviceId());
-        if (Boolean.TRUE.equals(filterDuplicate) && last != null
-                && position.getFixTime().equals(last.getFixTime())) {
-            // A repeated fix time is only a duplicate when the location and all
-            // attributes present in the new packet are unchanged. Trackers can
-            // legitimately update telemetry (for example ignition or battery)
-            // without obtaining a new GPS fix, and those packets must be stored.
-            if (Double.compare(position.getLatitude(), last.getLatitude()) != 0
-                    || Double.compare(position.getLongitude(), last.getLongitude()) != 0
-                    || Double.compare(position.getSpeed(), last.getSpeed()) != 0
-                    || Double.compare(position.getCourse(), last.getCourse()) != 0
-                    || Double.compare(position.getAltitude(), last.getAltitude()) != 0
-                    || Double.compare(position.getAccuracy(), last.getAccuracy()) != 0
-                    || position.getValid() != last.getValid()) {
+    private boolean samePositionData(Position position, Position last) {
+        if (Double.compare(position.getLatitude(), last.getLatitude()) != 0
+                || Double.compare(position.getLongitude(), last.getLongitude()) != 0
+                || Double.compare(position.getSpeed(), last.getSpeed()) != 0
+                || Double.compare(position.getCourse(), last.getCourse()) != 0
+                || Double.compare(position.getAltitude(), last.getAltitude()) != 0
+                || Double.compare(position.getAccuracy(), last.getAccuracy()) != 0
+                || position.getValid() != last.getValid()) {
+            return false;
+        }
+        for (var entry : position.getAttributes().entrySet()) {
+            if (!Objects.equals(entry.getValue(), last.getAttributes().get(entry.getKey()))) {
                 return false;
             }
-            for (var entry : position.getAttributes().entrySet()) {
-                if (!Objects.equals(entry.getValue(), last.getAttributes().get(entry.getKey()))) {
-                    return false;
-                }
-            }
-            return true;
         }
-        return false;
+        return true;
+    }
+
+    private boolean isRepeatedFix(Position position, Position last) {
+        return last != null && position.getFixTime().equals(last.getFixTime())
+                && samePositionData(position, last);
+    }
+
+    private boolean duplicateIntervalElapsed(Position position, Position last) {
+        Long interval = AttributeUtil.lookup(
+                cacheManager, Keys.FILTER_DUPLICATE_INTERVAL, position.getDeviceId());
+        if (interval == null || interval <= 0) {
+            return false;
+        }
+        long elapsed = position.getServerTime().getTime() - last.getServerTime().getTime();
+        return elapsed >= interval * 1000L;
+    }
+
+    private boolean filterDuplicate(Position position, Position last) {
+        Boolean filterDuplicate = AttributeUtil.lookup(cacheManager, Keys.FILTER_DUPLICATE, position.getDeviceId());
+        return Boolean.TRUE.equals(filterDuplicate) && isRepeatedFix(position, last)
+                && !duplicateIntervalElapsed(position, last);
     }
 
     private boolean filterOutdated(Position position) {
@@ -112,15 +124,20 @@ public class FilterHandler extends BasePositionHandler {
         return Boolean.TRUE.equals(filterApproximate) && position.getBoolean(Position.KEY_APPROXIMATE);
     }
 
-    private boolean filterStatic(Position position) {
+    private boolean filterStatic(Position position, Position last) {
         Boolean filterStatic = AttributeUtil.lookup(cacheManager, Keys.FILTER_STATIC, position.getDeviceId());
-        return Boolean.TRUE.equals(filterStatic) && position.getSpeed() == 0.0;
+        // A zero speed is not enough to reject a position: a stationary device still needs new GPS fixes
+        // and periodic samples. The legacy static filter now only suppresses exact repeated fixes.
+        return Boolean.TRUE.equals(filterStatic) && position.getSpeed() == 0.0
+                && isRepeatedFix(position, last) && !duplicateIntervalElapsed(position, last);
     }
 
     private boolean filterDistance(Position position, Position last) {
         Integer filterDistance = AttributeUtil.lookup(cacheManager, Keys.FILTER_DISTANCE, position.getDeviceId());
         if (filterDistance != null && filterDistance > 0 && last != null) {
-            return position.getDouble(Position.KEY_DISTANCE) < filterDistance;
+            double distance = position.getDouble(Position.KEY_DISTANCE);
+            // Do not discard zero-distance fixes. They are valid periodic observations of a stopped device.
+            return distance > 0 && distance < filterDistance;
         }
         return false;
     }
@@ -139,7 +156,9 @@ public class FilterHandler extends BasePositionHandler {
         Integer filterMinPeriod = AttributeUtil.lookup(cacheManager, Keys.FILTER_MIN_PERIOD, position.getDeviceId());
         if (filterMinPeriod != null && filterMinPeriod > 0 && last != null) {
             long time = position.getFixTime().getTime() - last.getFixTime().getTime();
-            return time > 0 && time < filterMinPeriod * 1000L;
+            // Preserve stationary GPS fixes even when a minimum period is configured.
+            return position.getDouble(Position.KEY_DISTANCE) > 0
+                    && time > 0 && time < filterMinPeriod * 1000L;
         }
         return false;
     }
@@ -216,7 +235,7 @@ public class FilterHandler extends BasePositionHandler {
         if (filterDuplicate(position, last) && !skipLimit(position, last) && !skipAttributes(position, last)) {
             filterTypes.add("Duplicate");
         }
-        if (filterStatic(position) && !skipLimit(position, last) && !skipAttributes(position, last)) {
+        if (filterStatic(position, last) && !skipLimit(position, last) && !skipAttributes(position, last)) {
             filterTypes.add("Static");
         }
         if (filterDistance(position, last) && !skipLimit(position, last) && !skipAttributes(position, last)) {

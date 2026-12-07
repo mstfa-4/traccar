@@ -1846,6 +1846,16 @@ public final class Keys {
             true);
 
     /**
+     * Minimum interval in seconds between stored copies of an otherwise unchanged GPS fix. This allows
+     * stationary devices that keep retransmitting an old fix timestamp to produce periodic history samples.
+     * A value of zero keeps filtering identical repeated fixes indefinitely.
+     */
+    public static final ConfigKey<Long> FILTER_DUPLICATE_INTERVAL = new LongConfigKey(
+            "filter.duplicateInterval",
+            List.of(KeyType.CONFIG, KeyType.DEVICE),
+            60L);
+
+    /**
      * Filter messages that do not have GPS location. If they are not filtered, they will include the last known
      * location.
      */

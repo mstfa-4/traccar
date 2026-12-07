@@ -117,6 +117,93 @@ public class FilterHandlerTest extends BaseTest {
     }
 
     @Test
+    public void testStationaryDeviceWithNewFixTimeIsRetained() {
+        var device = mock(Device.class);
+        when(device.getAttributes()).thenReturn(new HashMap<>());
+        var config = mock(Config.class);
+        when(config.getString(Keys.FILTER_STATIC.getKey())).thenReturn("true");
+        when(config.getString(Keys.FILTER_DISTANCE.getKey())).thenReturn("10");
+        when(config.getString(Keys.FILTER_MIN_PERIOD.getKey())).thenReturn("120");
+        var cacheManager = mock(CacheManager.class);
+        when(cacheManager.getConfig()).thenReturn(config);
+        when(cacheManager.getObject(any(), anyLong())).thenReturn(device);
+
+        Date previousFixTime = new Date(1_700_000_000_000L);
+        Position previous = createPosition(previousFixTime, true, 0);
+        previous.setServerTime(new Date(1_700_000_000_000L));
+        when(cacheManager.getPosition(0)).thenReturn(previous);
+
+        Position nextFix = createPosition(new Date(previousFixTime.getTime() + 30_000L), true, 0);
+        nextFix.setServerTime(new Date(1_700_000_030_000L));
+
+        FilterHandler handler = new FilterHandler(cacheManager, null);
+        assertFalse(handler.filter(nextFix));
+    }
+
+    @Test
+    public void testUnchangedRepeatedFixIsSuppressedWithinInterval() {
+        var device = mock(Device.class);
+        when(device.getAttributes()).thenReturn(new HashMap<>());
+        var config = mock(Config.class);
+        when(config.getString(Keys.FILTER_STATIC.getKey())).thenReturn("true");
+        var cacheManager = mock(CacheManager.class);
+        when(cacheManager.getConfig()).thenReturn(config);
+        when(cacheManager.getObject(any(), anyLong())).thenReturn(device);
+
+        Date fixTime = new Date(1_700_000_000_000L);
+        Position previous = createPosition(fixTime, true, 0);
+        previous.setServerTime(new Date(1_700_000_000_000L));
+        when(cacheManager.getPosition(0)).thenReturn(previous);
+
+        Position repeated = createPosition(fixTime, true, 0);
+        repeated.setServerTime(new Date(1_700_000_030_000L));
+
+        FilterHandler handler = new FilterHandler(cacheManager, null);
+        assertTrue(handler.filter(repeated));
+    }
+
+    @Test
+    public void testUnchangedRepeatedFixIsStoredAfterDuplicateInterval() {
+        var device = mock(Device.class);
+        when(device.getAttributes()).thenReturn(new HashMap<>());
+        var config = mock(Config.class);
+        when(config.getString(Keys.FILTER_STATIC.getKey())).thenReturn("true");
+        var cacheManager = mock(CacheManager.class);
+        when(cacheManager.getConfig()).thenReturn(config);
+        when(cacheManager.getObject(any(), anyLong())).thenReturn(device);
+
+        Date fixTime = new Date(1_700_000_000_000L);
+        Position previous = createPosition(fixTime, true, 0);
+        previous.setServerTime(new Date(1_700_000_000_000L));
+        when(cacheManager.getPosition(0)).thenReturn(previous);
+
+        Position repeated = createPosition(fixTime, true, 0);
+        repeated.setServerTime(new Date(1_700_000_060_000L));
+
+        FilterHandler handler = new FilterHandler(cacheManager, null);
+        assertFalse(handler.filter(repeated));
+    }
+
+    @Test
+    public void testDuplicateWithChangedCoordinatesIsRetained() {
+        var device = mock(Device.class);
+        when(device.getAttributes()).thenReturn(new HashMap<>());
+        var config = mock(Config.class);
+        var cacheManager = mock(CacheManager.class);
+        when(cacheManager.getConfig()).thenReturn(config);
+        when(cacheManager.getObject(any(), anyLong())).thenReturn(device);
+
+        FilterHandler handler = new FilterHandler(cacheManager, null);
+        Date fixTime = new Date(1_700_000_000_000L);
+        Position previous = createPosition(fixTime, true, 12);
+        when(cacheManager.getPosition(0)).thenReturn(previous);
+
+        Position changed = createPosition(fixTime, true, 12);
+        changed.setLatitude(10.1);
+        assertFalse(handler.filter(changed));
+    }
+
+    @Test
     public void testDuplicateWithChangedAttributeIsRetained() {
         var device = mock(Device.class);
         when(device.getAttributes()).thenReturn(new HashMap<>());
