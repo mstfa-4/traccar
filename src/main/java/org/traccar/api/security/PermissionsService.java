@@ -36,6 +36,7 @@ import org.traccar.storage.query.Condition;
 import org.traccar.storage.query.Request;
 
 import jakarta.inject.Inject;
+import java.util.Map;
 import java.util.Objects;
 
 @RequestScoped
@@ -189,6 +190,10 @@ public class PermissionsService {
     }
 
     public void checkUserUpdate(long userId, User before, User after) throws StorageException, SecurityException {
+        checkUiPermissions(userId, before, after);
+        if (after.getId() == 1 && !after.getAdministrator()) {
+            throw new SecurityException("The first administrator account cannot be demoted");
+        }
         if (before.getAdministrator() != after.getAdministrator()
                 || before.getDeviceLimit() != after.getDeviceLimit()
                 || before.getUserLimit() != after.getUserLimit()
@@ -235,6 +240,65 @@ public class PermissionsService {
         }
         if (before.getFixedEmail() && !before.getEmail().equals(after.getEmail())) {
             checkAdmin(userId);
+        }
+    }
+
+    public void checkUiPermissions(long actorId, User before, User after)
+            throws StorageException, SecurityException {
+        Object previous = before == null ? null : before.getAttributes().get("uiPermissions");
+        Object next = after.getAttributes().get("uiPermissions");
+        if (!Objects.equals(previous, next)) {
+            User actor = getUser(actorId);
+            if (actorId != 1 || actor == null || !actor.getAdministrator()) {
+                throw new SecurityException("Only the first administrator can change UI permissions");
+            }
+        }
+    }
+
+    public void checkUiAction(long userId, Class<?> modelClass, String operation)
+            throws StorageException, SecurityException {
+        String resource = switch (modelClass.getSimpleName()) {
+            case "Device" -> "devices";
+            case "User" -> "users";
+            case "Group" -> "groups";
+            case "Geofence" -> "geofences";
+            case "Driver" -> "drivers";
+            case "Command" -> "commands";
+            case "Calendar" -> "calendars";
+            case "Maintenance" -> "maintenances";
+            case "Notification" -> "notifications";
+            case "Attribute" -> "attributes";
+            default -> null;
+        };
+        if (resource != null) {
+            checkUiAction(userId, resource + "." + operation);
+        }
+    }
+
+    public void checkUiAction(long userId, String actionKey) throws StorageException, SecurityException {
+        User actor = getUser(userId);
+        if (actor == null || userId == 1 && actor.getAdministrator()) {
+            return;
+        }
+        Object permissionValue = actor.getAttributes().get("uiPermissions");
+        if (permissionValue instanceof Map<?, ?> permissions
+                && permissions.get("actions") instanceof Map<?, ?> actions
+                && Boolean.FALSE.equals(actions.get(actionKey))) {
+            throw new SecurityException("UI action access denied: " + actionKey);
+        }
+    }
+
+
+    public void checkUiSection(long userId, String sectionKey) throws StorageException, SecurityException {
+        User actor = getUser(userId);
+        if (actor == null || userId == 1 && actor.getAdministrator()) {
+            return;
+        }
+        Object permissionValue = actor.getAttributes().get("uiPermissions");
+        if (permissionValue instanceof Map<?, ?> permissions
+                && permissions.get("sections") instanceof Map<?, ?> sections
+                && Boolean.FALSE.equals(sections.get(sectionKey))) {
+            throw new SecurityException("UI section access denied: " + sectionKey);
         }
     }
 

@@ -179,7 +179,8 @@ public class ReportResource extends SimpleObjectResource<Report> {
         return super.remove(id);
     }
 
-    private Response executeReport(long userId, boolean mail, ReportExecutor executor) {
+    private Response executeReport(long userId, boolean mail, ReportExecutor executor) throws StorageException {
+        permissionsService.checkUiAction(userId, "reports.export");
         if (mail) {
             reportMailer.sendAsync(userId, executor);
             return Response.noContent().build();

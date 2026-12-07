@@ -178,6 +178,7 @@ public class PositionResource extends BaseResource {
             @QueryParam("deviceId") long deviceId, @QueryParam("geofenceId") long geofenceId,
             @QueryParam("from") Date from, @QueryParam("to") Date to,
             @QueryParam("reportType") String reportType) throws StorageException {
+        permissionsService.checkUiAction(getUserId(), "reports.export");
         permissionsService.checkPermission(Device.class, getUserId(), deviceId);
         permissionsService.checkRestriction(getUserId(), UserRestrictions::getDisableReports);
         checkReportRestriction(reportType);
@@ -210,6 +211,7 @@ public class PositionResource extends BaseResource {
             @QueryParam("deviceId") long deviceId, @QueryParam("geofenceId") long geofenceId,
             @QueryParam("from") Date from, @QueryParam("to") Date to,
             @QueryParam("reportType") String reportType) throws StorageException {
+        permissionsService.checkUiAction(getUserId(), "reports.export");
         permissionsService.checkPermission(Device.class, getUserId(), deviceId);
         permissionsService.checkRestriction(getUserId(), UserRestrictions::getDisableReports);
         checkReportRestriction(reportType);
@@ -231,6 +233,7 @@ public class PositionResource extends BaseResource {
             @QueryParam("deviceId") long deviceId, @QueryParam("geofenceId") long geofenceId,
             @QueryParam("from") Date from, @QueryParam("to") Date to,
             @QueryParam("reportType") String reportType) throws StorageException {
+        permissionsService.checkUiAction(getUserId(), "reports.export");
         permissionsService.checkPermission(Device.class, getUserId(), deviceId);
         permissionsService.checkRestriction(getUserId(), UserRestrictions::getDisableReports);
         checkReportRestriction(reportType);
