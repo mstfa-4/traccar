@@ -83,12 +83,17 @@ public class OfflineMapResource extends BaseResource {
     }
 
     private java.nio.file.Path getOfflineRoot() {
+        return Paths.get(config.getString(Keys.MEDIA_PATH)).resolve("maps").resolve("offline").normalize();
+    }
+
+    private java.nio.file.Path getLegacyOfflineRoot() {
         return getWebRoot().resolve("maps").resolve("offline").normalize();
     }
 
     @GET
     public List<Map<String, Object>> list() throws Exception {
         permissionsService.checkAdmin(getUserId());
+        migrateLegacyOfflineMaps();
         var root = getOfflineRoot();
         if (!Files.isDirectory(root)) {
             return List.of();
@@ -109,6 +114,11 @@ public class OfflineMapResource extends BaseResource {
     @POST
     public Response download(Map<String, Object> input) throws Exception {
         permissionsService.checkAdmin(getUserId());
+        if (!Boolean.TRUE.equals(input.get("offlinePermissionConfirmed"))) {
+            return Response.status(Response.Status.BAD_REQUEST)
+                    .entity(Map.of("error", "Confirm that the tile provider permits bulk download and offline storage"))
+                    .build();
+        }
 
         String id = stringValue(input, "id", "map-" + UUID.randomUUID().toString().replace("-", ""));
         String name = stringValue(input, "name", "نقشه آفلاین");
@@ -248,7 +258,8 @@ public class OfflineMapResource extends BaseResource {
         Map<String, Object> metadata = new HashMap<>();
         metadata.put("id", id);
         metadata.put("name", name);
-        metadata.put("url", "maps/offline/" + id + "/{z}/{x}/{y}." + extension);
+        metadata.put("url", offlineTileUrl(id));
+        metadata.put("tileExtension", extension);
         metadata.put("minZoom", minZoom);
         metadata.put("maxZoom", maxZoom);
         metadata.put("tileSize", tileSize);
@@ -263,6 +274,51 @@ public class OfflineMapResource extends BaseResource {
         return Response.ok(metadata).build();
     }
 
+    @Path("{id}/{z}/{x}/{y}")
+    @GET
+    @Produces(MediaType.WILDCARD)
+    public Response tile(
+            @PathParam("id") String id,
+            @PathParam("z") int zoom,
+            @PathParam("x") int x,
+            @PathParam("y") int y) throws Exception {
+        if (!ID_PATTERN.matcher(id).matches() || zoom < 0 || zoom > MAX_ZOOM) {
+            return Response.status(Response.Status.NOT_FOUND).build();
+        }
+        long tileCount = 1L << zoom;
+        if (x < 0 || y < 0 || x >= tileCount || y >= tileCount) {
+            return Response.status(Response.Status.NOT_FOUND).build();
+        }
+        java.nio.file.Path root = getOfflineRoot();
+        java.nio.file.Path directory = root.resolve(id).normalize();
+        java.nio.file.Path metadataFile = directory.resolve("metadata.properties");
+        if (!directory.startsWith(root) || !Files.isRegularFile(metadataFile)) {
+            return Response.status(Response.Status.NOT_FOUND).build();
+        }
+        Map<String, Object> metadata = readMetadata(metadataFile);
+        int minZoom = ((Number) metadata.getOrDefault("minZoom", 0)).intValue();
+        int maxZoom = ((Number) metadata.getOrDefault("maxZoom", MAX_ZOOM)).intValue();
+        if (zoom < minZoom || zoom > maxZoom) {
+            return Response.status(Response.Status.NOT_FOUND).build();
+        }
+        String extension = String.valueOf(metadata.getOrDefault("tileExtension", "png")).toLowerCase();
+        java.nio.file.Path tileFile = directory.resolve(Integer.toString(zoom))
+                .resolve(Integer.toString(x)).resolve(y + "." + extension).normalize();
+        if (!tileFile.startsWith(directory) || !Files.isRegularFile(tileFile)
+                || Files.size(tileFile) > MAX_TILE_BYTES) {
+            return Response.status(Response.Status.NOT_FOUND)
+                    .header("Cache-Control", "public, max-age=3600").build();
+        }
+        String contentType = switch (extension) {
+            case "jpg", "jpeg" -> "image/jpeg";
+            case "webp" -> "image/webp";
+            default -> "image/png";
+        };
+        return Response.ok(Files.readAllBytes(tileFile), contentType)
+                .header("Cache-Control", "public, max-age=86400, immutable")
+                .build();
+    }
+
     @Path("{id}")
     @DELETE
     public Response remove(@PathParam("id") String id) throws Exception {
@@ -275,6 +331,10 @@ public class OfflineMapResource extends BaseResource {
             return Response.status(Response.Status.NOT_FOUND).build();
         }
         deleteDirectory(directory);
+        java.nio.file.Path legacyDirectory = getLegacyOfflineRoot().resolve(id).normalize();
+        if (legacyDirectory.startsWith(getLegacyOfflineRoot()) && Files.isDirectory(legacyDirectory)) {
+            deleteDirectory(legacyDirectory);
+        }
         updateServerCatalog(Map.of("id", id), true);
         return Response.noContent().build();
     }
@@ -284,7 +344,8 @@ public class OfflineMapResource extends BaseResource {
         if (server == null) {
             return;
         }
-        Map<String, Object> attributes = new HashMap<>(server.getAttributes());
+        Map<String, Object> attributes = server.getAttributes() == null
+                ? new HashMap<>() : new HashMap<>(server.getAttributes());
         List<Map<String, Object>> maps = new ArrayList<>();
         Object stored = attributes.get("offlineMaps");
         if (stored instanceof List<?> entries) {
@@ -313,9 +374,21 @@ public class OfflineMapResource extends BaseResource {
             properties.load(input);
         }
         Map<String, Object> result = new HashMap<>();
-        for (String key : List.of("id", "name", "url", "attribution")) {
-            result.put(key, properties.getProperty(key, ""));
+        String id = properties.getProperty("id", "");
+        result.put("id", id);
+        result.put("name", properties.getProperty("name", ""));
+        result.put("url", offlineTileUrl(id));
+        result.put("attribution", properties.getProperty("attribution", ""));
+        String extension = properties.getProperty("tileExtension", "").toLowerCase();
+        if (extension.isBlank()) {
+            String oldUrl = properties.getProperty("url", "");
+            java.util.regex.Matcher matcher = Pattern.compile("\\{y\\}\\.([a-zA-Z0-9]+)$").matcher(oldUrl);
+            extension = matcher.find() ? matcher.group(1).toLowerCase() : "png";
         }
+        if (!List.of("png", "jpg", "jpeg", "webp").contains(extension)) {
+            extension = "png";
+        }
+        result.put("tileExtension", extension);
         for (String key : List.of("minZoom", "maxZoom", "tileSize", "tileCount")) {
             result.put(key, Integer.parseInt(properties.getProperty(key, "0")));
         }
@@ -323,6 +396,57 @@ public class OfflineMapResource extends BaseResource {
             result.put(key, Double.parseDouble(properties.getProperty(key, "0")));
         }
         return result;
+    }
+
+    private String offlineTileUrl(String id) {
+        return "api/maps/offline/" + id + "/{z}/{x}/{y}";
+    }
+
+    private void migrateLegacyOfflineMaps() throws Exception {
+        java.nio.file.Path legacyRoot = getLegacyOfflineRoot();
+        java.nio.file.Path targetRoot = getOfflineRoot();
+        if (legacyRoot.equals(targetRoot) || !Files.isDirectory(legacyRoot)) {
+            return;
+        }
+        Files.createDirectories(targetRoot);
+        try (var directories = Files.list(legacyRoot)) {
+            for (java.nio.file.Path source : directories.filter(Files::isDirectory).toList()) {
+                String id = source.getFileName().toString();
+                if (!ID_PATTERN.matcher(id).matches()) {
+                    continue;
+                }
+                java.nio.file.Path target = targetRoot.resolve(id).normalize();
+                if (!target.startsWith(targetRoot)) {
+                    continue;
+                }
+                // Merge as well as migrate: an interrupted earlier copy should not
+                // leave an incomplete offline map on the persistent media path.
+                copyDirectory(source, target);
+                java.nio.file.Path metadataFile = target.resolve("metadata.properties");
+                if (Files.isRegularFile(metadataFile)) {
+                    Map<String, Object> metadata = readMetadata(metadataFile);
+                    writeMetadata(metadataFile, metadata);
+                    updateServerCatalog(metadata, false);
+                }
+            }
+        }
+    }
+
+    private void copyDirectory(java.nio.file.Path source, java.nio.file.Path target) throws IOException {
+        try (var paths = Files.walk(source)) {
+            for (java.nio.file.Path path : paths.toList()) {
+                java.nio.file.Path destination = target.resolve(source.relativize(path)).normalize();
+                if (!destination.startsWith(target)) {
+                    throw new IOException("Invalid legacy offline map path");
+                }
+                if (Files.isDirectory(path)) {
+                    Files.createDirectories(destination);
+                } else {
+                    Files.createDirectories(destination.getParent());
+                    Files.copy(path, destination, StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+        }
     }
 
     private void writeMetadata(java.nio.file.Path path, Map<String, Object> metadata) throws IOException {
@@ -343,6 +467,15 @@ public class OfflineMapResource extends BaseResource {
         if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null
                 || uri.getUserInfo() != null || uri.getFragment() != null) {
             throw new IllegalArgumentException("Only public HTTPS tile URLs are supported");
+        }
+        String host = uri.getHost().toLowerCase();
+        if (host.equals("google.com") || host.endsWith(".google.com")
+                || host.equals("googleapis.com") || host.endsWith(".googleapis.com")
+                || host.equals("gstatic.com") || host.endsWith(".gstatic.com")) {
+            throw new IllegalArgumentException("Google Maps tiles cannot be bulk-downloaded or stored for offline use");
+        }
+        if (host.equals("tile.openstreetmap.org") || host.endsWith(".tile.openstreetmap.org")) {
+            throw new IllegalArgumentException("The public OpenStreetMap tile server prohibits bulk downloading and offline use");
         }
         for (InetAddress address : InetAddress.getAllByName(uri.getHost())) {
             if (isNonPublicAddress(address)) {
