@@ -1,0 +1,1127 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>راهنمای جامع راه‌اندازی Traccar از فورک شخصی — از صفر تا صد</title>
+<style>
+:root{
+  --bg:#f6f7fb; --card:#ffffff; --ink:#1e293b; --muted:#64748b;
+  --accent:#0f766e; --accent2:#155e75; --code-bg:#0f172a; --code-ink:#e2e8f0; --border:#e2e8f0;
+}
+*{box-sizing:border-box}
+body{font-family:Vazirmatn,Tahoma,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink);margin:0;line-height:2;font-size:16px}
+.wrap{max-width:980px;margin:0 auto;padding:14px}
+header{background:linear-gradient(135deg,#0f766e,#155e75);color:#fff;padding:42px 16px 34px;text-align:center}
+header h1{margin:.1em 0;font-size:1.85em}
+header p{opacity:.92;margin:.3em 0}
+.badge{display:inline-block;background:rgba(255,255,255,.16);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:999px;padding:3px 14px;font-size:.82em;margin:4px 3px}
+.mininav{position:sticky;top:0;background:rgba(255,255,255,.96);border-bottom:1px solid var(--border);padding:8px;z-index:9;text-align:center;font-size:.9em}
+.mininav a{color:var(--accent2);text-decoration:none}
+nav.toc{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:20px 26px;margin:24px 0}
+nav.toc h2{margin-top:0;border:none;padding:0;color:var(--accent)}
+nav.toc ol{columns:2;column-gap:36px;margin:10px 0 0;padding-inline-start:22px}
+nav.toc li{margin:5px 0;break-inside:avoid}
+nav.toc a{color:var(--ink);text-decoration:none}
+nav.toc a:hover{color:var(--accent)}
+section{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:24px 30px;margin:26px 0;box-shadow:0 1px 3px rgba(0,0,0,.04)}
+h2{border-inline-start:5px solid var(--accent);padding-inline-start:12px;color:var(--accent2);margin-top:2px;font-size:1.35em}
+h3{color:var(--ink);margin-top:26px}
+p{margin:.7em 0}
+ul,ol{padding-inline-start:26px}
+li{margin:4px 0}
+pre{direction:ltr;text-align:left;background:var(--code-bg);color:var(--code-ink);padding:14px 18px;border-radius:10px;overflow-x:auto;font-family:"Cascadia Code",Consolas,Menlo,monospace;font-size:.87em;line-height:1.65}
+code{direction:ltr;unicode-bidi:embed;background:#eef2f7;padding:2px 7px;border-radius:6px;font-family:Consolas,Menlo,monospace;font-size:.88em;color:#0f172a}
+pre code{background:none;padding:0;color:inherit}
+table{width:100%;border-collapse:collapse;margin:14px 0;font-size:.92em}
+th{background:#eef2f7}
+th,td{border:1px solid var(--border);padding:8px 12px;text-align:right;vertical-align:top}
+.box{border-radius:10px;padding:13px 18px;margin:16px 0;border:1px solid}
+.box h4{margin:0 0 6px;font-size:.98em}
+.box p,.box ul{margin:.4em 0}
+.box.problem{background:#fef2f2;border-color:#fecaca}.box.problem h4{color:#b91c1c}
+.box.tip{background:#f0fdf4;border-color:#bbf7d0}.box.tip h4{color:#15803d}
+.box.warn{background:#fffbeb;border-color:#fde68a}.box.warn h4{color:#b45309}
+.box.info{background:#eff6ff;border-color:#bfdbfe}.box.info h4{color:#1d4ed8}
+.top-link{display:inline-block;margin-top:18px;font-size:.85em;color:var(--muted);text-decoration:none}
+hr.sep{border:none;border-top:1px dashed var(--border);margin:22px 0}
+footer{text-align:center;color:var(--muted);padding:34px 10px;font-size:.9em}
+@media print{
+  body{background:#fff}
+  .mininav{display:none}
+  section{box-shadow:none;break-inside:avoid;page-break-inside:avoid}
+  header{padding:20px}
+}
+@media (max-width:700px){
+  nav.toc ol{columns:1}
+  section{padding:18px}
+}
+</style>
+</head>
+<body id="top">
+<header>
+  <h1>راهنمای جامع راه‌اندازی Traccar از فورک شخصی</h1>
+  <p>از صفر تا صد: نصب، بیلد، استقرار، انتشار روی اینترنت، اتصال ردیاب‌ها، بکاپ و بازیابی</p>
+  <div>
+    <span class="badge">Ubuntu 26.04.1 LTS</span>
+    <span class="badge">Traccar 6.17.0 (Gradle)</span>
+    <span class="badge">fork: mstfa-4/traccar</span>
+    <span class="badge">دامنه: keyhangps.cloud</span>
+    <span class="badge">MikroTik CCR2004</span>
+  </div>
+</header>
+
+<div class="mininav"><a href="#toc">⬆ فهرست مطالب</a></div>
+
+<div class="wrap">
+
+<nav class="toc" id="toc">
+  <h2>فهرست مطالب</h2>
+  <ol>
+    <li><a href="#intro">معرفی و معماری کلی</a></li>
+    <li><a href="#prereq">نصب پیش‌نیازها (Java، Node، ابزارها)</a></li>
+    <li><a href="#clone">کلون فورک و مدیریت submodule</a></li>
+    <li><a href="#build">بیلد رابط وب و سرور</a></li>
+    <li><a href="#deploy">استقرار در /opt/traccar و اجرای دستی</a></li>
+    <li><a href="#systemd">سرویس systemd (اجرای دائمی)</a></li>
+    <li><a href="#deploy-script">اسکریپت deploy و چرخه آپدیت از فورک</a></li>
+    <li><a href="#upstream">همگام‌سازی با upstream (اختیاری)</a></li>
+    <li><a href="#postgres">مهاجرت به PostgreSQL</a></li>
+    <li><a href="#firewall">فایروال، پورت‌ها و امنیت پایه</a></li>
+    <li><a href="#net">انتشار روی اینترنت: DNS و MikroTik</a></li>
+    <li><a href="#nginx">Nginx و گواهی HTTPS</a></li>
+    <li><a href="#trackers">اتصال ردیاب‌ها به سرور</a></li>
+    <li><a href="#backup">بکاپ خودکار روزانه + بازیابی</a></li>
+    <li><a href="#image">ایمیج کامل دیسک (دستی)</a></li>
+    <li><a href="#troubles">جدول جامع رفع اشکال</a></li>
+    <li><a href="#appendix">پیوست: مسیرها و دستورات پرکاربرد</a></li>
+  </ol>
+</nav>
+
+<section id="intro">
+<h2>۱) معرفی و معماری کلی</h2>
+<p>این سند، خلاصه کامل فرآیند واقعی راه‌اندازی سرور Traccar روی یک کیس Ubuntu Desktop 26.04.1 LTS است که از فورک شخصی <code>https://github.com/mstfa-4/traccar</code> بیلد و استقرار می‌یابد و روی اینترنت با دامنه اختصاصی سرو می‌شود. هدف نهایی: هر تغییری در فورک اعمال شود، سرور با یک اسکریپت به‌روز شود، و در صورت هر نوع خرابی، بازیابی سریع ممکن باشد.</p>
+<pre><code>[ماشین توسعه] --push--&gt; [فورک: mstfa-4/traccar] --pull--&gt; [سرور اوبونتو]
+                                        deploy.sh: pull → build → stop/copy → start
+
+ردیاب‌ها ──TCP (5023/5055)──&gt; میکروتیک NAT ──&gt; سرور Traccar
+مرورگر کاربران ──HTTPS 443──&gt; میکروتیک ──&gt; Nginx ──&gt; Traccar (127.0.0.1:8082)</code></pre>
+
+<h3>مشخصات محیط این راهنما</h3>
+<table>
+<tr><th>مورد</th><th>مقدار</th></tr>
+<tr><td>سیستم‌عامل سرور</td><td>Ubuntu Desktop 26.04.1 LTS (کاربر: mustafa، هاست: mustafa-Keyhan)</td></tr>
+<tr><td>نسخه Traccar</td><td>6.17.0 — بیلد با Gradle (مهاجرت از Maven انجام شده است)</td></tr>
+<tr><td>فورک / برنچ</td><td>github.com/mstfa-4/traccar — برنچ <code>master</code></td></tr>
+<tr><td>Java / Node</td><td>OpenJDK 21 (دقیقاً ۲۱) / Node.js 22 LTS</td></tr>
+<tr><td>دامنه و آی‌پی</td><td><code>keyhangps.cloud</code> ← آی‌پی ثابت <code>2.180.25.47</code> — آی‌پی داخلی سرور <code>192.168.88.123</code></td></tr>
+<tr><td>مسیر سورس / استقرار</td><td><code>/home/mustafa/traccar</code> / <code>/opt/traccar</code></td></tr>
+<tr><td>دسترسی وب</td><td>محلی: <code>http://localhost:8082</code> — عمومی: <code>https://keyhangps.cloud</code></td></tr>
+</table>
+
+<div class="box warn">
+<h4>⚠️ تغییرات مهم نسخه‌های جدید Traccar (این‌ها را از آموزش‌های قدیمی قبول نکنید)</h4>
+<ul>
+<li>بیلد از <b>Maven</b> به <b>Gradle</b> مهاجرت کرده: دستور <code>mvn package</code> دیگر وجود ندارد؛ دستور صحیح <code>./gradlew assemble</code> است.</li>
+<li>رابط وب به‌صورت <b>git submodule</b> به نام <code>traccar-web</code> به مخزن اضافه شده و با npm/Vite بیلد می‌شود.</li>
+<li>فایل کانفیگ باید به‌صورت <b>آرگومان خط فرمان</b> به سرور داده شود و تنظیمات دیتابیس هم باید <b>صریحاً</b> در آن نوشته شود (پیش‌فرض داخلی حذف شده).</li>
+</ul>
+</div>
+<a class="top-link" href="#toc">⬆ بازگشت به فهرست</a>
+</section>
+
+<section id="prereq">
+<h2>۲) نصب پیش‌نیازها</h2>
+
+<h3>۲-۱) ابزارهای پایه و Java</h3>
+<pre><code>sudo apt update
+sudo apt install -y git openjdk-21-jdk curl ca-certificates
+
+# باید نسخه 21 نمایش داده شود:
+java -version</code></pre>
+
+<div class="box warn">
+<h4>⚠️ نسخه جاوا دقیقاً باید 21 باشد</h4>
+<p>فایل <code>build.gradle</code> تراکار روی Java 21 قفل شده و نسخه‌های دیگر (17 یا 25) بیلد را رد می‌کنند. اگر چند نسخه جاوا نصب است، با <code>sudo update-alternatives --config java</code> نسخه ۲۱ را پیش‌فرض کنید.</p>
+</div>
+
+<h3>۲-۲) Node.js (برای بیلد رابط وب)</h3>
+<p>رابط وب تراکار با Vite 8 بیلد می‌شود که Node حداقل <b>22.12</b> می‌خواهد. اول راه ساده را امتحان کنید:</p>
+<pre><code>sudo apt install -y nodejs npm
+node -v
+# اگر v22.12 یا بالاتر بود — تمام، به گام بعد بروید.
+# اگر قدیمی‌تر بود → راه دوم (مخزن NodeSource):</code></pre>
+
+<pre><code>sudo apt install -y curl
+curl -fsSL https://deb.nodesource.com/setup_22.x -o /tmp/nodesource_setup.sh
+sudo bash /tmp/nodesource_setup.sh
+sudo apt install -y nodejs
+node -v &amp;&amp; npm -v</code></pre>
+
+<div class="box problem">
+<h4>🐞 خطای رایج: <code>-E: command not found</code></h4>
+<p>اگر دستور قدیمی <code>curl ... | sudo -E bash -</code> را از جایی کپی کرده باشید و خروجی <code>-E: command not found</code> گرفتید، علت آن است که هنگام کپی/پیست، دستور شکسته شده و <code>-E</code> به‌جای سوئیچ sudo، به‌عنوان یک برنامه اجرا شده است. راه‌حل: اصلاً از pipe استفاده نکنید — اسکریپت را اول با <code>curl ... -o</code> دانلود و بعد جدا اجرا کنید (دستور بالا همین‌کار را می‌کند).</p>
+</div>
+
+<div class="box tip">
+<h4>✅ نکته Gradle</h4>
+<p>نیازی به نصب جداگانه Gradle نیست — فایل <code>gradlew</code> داخل خود پروژه، نسخه صحیح را در اولین اجرا دانلود می‌کند.</p>
+</div>
+<a class="top-link" href="#toc">⬆ بازگشت به فهرست</a>
+</section>
+
+<section id="clone">
+<h2>۳) کلون فورک و مدیریت submodule</h2>
+<p>فایل <code>.gitmodules</code> در Traccar، آدرس submodule را <b>نسبی</b> (<code>../traccar-web.git</code>) نوشته است؛ یعنی اگر مستقیم از فورک با <code>--recursive</code> کلون کنید، گیت سعی می‌کند <code>mstfa-4/traccar-web</code> را بگیرد که وجود ندارد و خطای 404 می‌دهد. پس به این ترتیب عمل کنید:</p>
+
+<pre><code>cd ~
+git clone https://github.com/mstfa-4/traccar.git
+cd traccar
+
+# اصلاح آدرس submodule به مخزن اصلی (فقط یک بار لازم است)
+git submodule sync
+git config submodule.traccar-web.url https://github.com/traccar/traccar-web.git
+git submodule update --init --recursive
+
+# افزودن منبع اصلی برای همگام‌سازی‌های آینده (اختیاری — بخش ۸)
+git remote add upstream https://github.com/traccar/traccar.git</code></pre>
+
+<div class="box problem">
+<h4>🐞 مشکل شناخته‌شده: خطای 404 هنگام <code>submodule update</code></h4>
+<p>علامتش این است که گیت تلاش می‌کند از <code>github.com/mstfa-4/traccar-web</code> بگیرد. راه‌حل همان سه خط <code>submodule sync</code> و <code>git config</code> و <code>submodule update</code> بالا است. اگر در آینده بخواهید <b>ظاهر وب</b> را هم شخصی‌سازی کنید، مخزن <code>traccar-web</code> را هم در اکانتتان fork کنید تا آدرس نسبی خودبه‌خود درست شود.</p>
+</div>
+
+<div class="box info">
+<h4>ℹ️ اگر قرار است روی همین سرور هم commit بزنید</h4>
+<pre><code>git config --global user.name "mstfa-4"
+git config --global user.email "ایمیل-حساب-گیت‌هاب"</code></pre>
+</div>
+<a class="top-link" href="#toc">⬆ بازگشت به فهرست</a>
+</section>
+
+<section id="build">
+<h2>۴) بیلد رابط وب و سرور</h2>
+
+<h3>۴-۱) بیلد رابط وب (React + Vite)</h3>
+<pre><code>cd ~/traccar/traccar-web
+npm install
+npm run build</code></pre>
+<p>خروجی در پوشه <code>~/traccar/traccar-web/build</code> ساخته می‌شود. بار اول چند دقیقه طول می‌کشد.</p>
+
+<div class="box tip">
+<h4>✅ هشدارهای <code>npm WARN deprecated</code> طبیعی است</h4>
+<p>این خطوط فقط خبر از پکیج‌های قدیمی داخل خود پروژه می‌دهند و در بیلد هیچ اثری ندارند. <b>دستور <code>npm audit fix --force</code> را اجرا نکنید</b> — درخت وابستگی‌های پروژه را بی‌اجازه آپگرید می‌کند و ممکن است بیلد را بشکند. این هشدارها خطاب به توسعه‌دهندگان اصلی پروژه است، نه کاربرانی که فقط بیلد می‌گیرند.</p>
+</div>
+
+<div class="box problem">
+<h4>🐞 خطای رایج: <code>sh: 1: vite: not found</code></h4>
+<p>وقتی <code>npm run build</code> این خطا را می‌دهد یعنی vite (که جزو devDependencies است) نصب نشده. بررسی به ترتیب:</p>
+<ol>
+<li>مطمئن شوید در پوشه درست هستید: <code>pwd</code> باید به <code>traccar/traccar-web</code> ختم شود.</li>
+<li>اگر <code>echo $NODE_ENV</code> خروجی <code>production</code> داد: <code>unset NODE_ENV</code></li>
+<li>اگر <code>npm config get omit</code> خروجی <code>dev</code> یا <code>production</code> داد: <code>npm config delete omit</code> و <code>npm config delete production</code></li>
+<li>نصب تمیز مجدد: <code>rm -rf node_modules package-lock.json &amp;&amp; npm install</code></li>
+<li>تأیید: <code>ls node_modules/.bin/vite</code> باید فایل را نشان دهد، بعد <code>npm run build</code></li>
+</ol>
+<p>اگر <code>npm install</code> با خطاهای شبکه (ETIMEDOUT، ECONNRESET، 403) متوقف شد، از mirror استفاده کنید:</p>
+<pre><code>npm config set registry https://registry.npmmirror.com
+rm -rf node_modules package-lock.json
+npm install
+# بازگشت به منبع اصلی بعداً: npm config delete registry</code></pre>
+</div>
+
+<h3>۴-۲) بیلد سرور (Gradle)</h3>
+<pre><code>cd ~/traccar
+./gradlew assemble</code></pre>
+<p>بار اول خود Gradle و صدها مگابایت وابستگی را دانلود می‌کند — صبر کنید. در پایان باید این‌ها وجود داشته باشند:</p>
+<table>
+<tr><th>فایل/پوشه</th><th>توضیح</th></tr>
+<tr><td><code>~/traccar/target/tracker-server.jar</code></td><td>برنامه اصلی سرور</td></tr>
+<tr><td><code>~/traccar/target/lib/</code></td><td>ده‌ها فایل jar وابستگی (بدون آن سرور بالا نمی‌آید)</td></tr>
+<tr><td><code>~/traccar/traccar-web/build/</code></td><td>فایل‌های رابط وب</td></tr>
+<tr><td><code>~/traccar/schema/</code></td><td>دستورات ساخت جداول (Liquibase) — در استقرار لازم است</td></tr>
+</table>
+<a class="top-link" href="#toc">⬆ بازگشت به فهرست</a>
+</section>
+
+<section id="deploy">
+<h2>۵) استقرار در /opt/traccar و اجرای دستی</h2>
+
+<h3>۵-۱) ساخت کاربر و کپی فایل‌ها</h3>
+<pre><code>sudo useradd -r -M -s /usr/sbin/nologin traccar
+sudo mkdir -p /opt/traccar
+
+sudo cp ~/traccar/target/tracker-server.jar /opt/traccar/traccar.jar
+sudo cp -r ~/traccar/target/lib /opt/traccar/lib
+sudo cp -r ~/traccar/traccar-web/build /opt/traccar/web
+sudo cp -r ~/traccar/schema /opt/traccar/schema</code></pre>
+
+<div class="box problem">
+<h4>🐞 خطای رایج: <code>cp: cannot stat '.../tracker-server.js': No such file or directory</code></h4>
+<p>غلط تایپی — پسوند فایل خروجی جاوا <code>.jar</code> است نه <code>.js</code>. اگر با <code>.jar</code> هم نبود، یعنی بیلد Gradle هنوز انجام نشده؛ با <code>ls -lh ~/traccar/target/</code> چک کنید و در صورت خالی بودن پوشه، <code>./gradlew assemble</code> را اجرا کنید.</p>
+</div>
+
+<h3>۵-۲) ساخت پوشه‌های مورد نیاز</h3>
+<pre><code>sudo mkdir -p /opt/traccar/logs /opt/traccar/database /opt/traccar/media
+sudo chown -R traccar:traccar /opt/traccar</code></pre>
+
+<div class="box problem">
+<h4>🐞 خطای رایج: <code>java.io.FileNotFoundException: ./logs/tracker-server.log (No such file or directory)</code></h4>
+<p>تراکار خودِ فایل لاگ را می‌سازد ولی پوشه والدش را نه؛ و چون سرویس با کاربر محدود <code>traccar</code> اجرا می‌شود، پوشه‌ها باید از قبل موجود و قابل‌نوشتن باشند. راه‌حل همان دستورات بالا است.</p>
+</div>
+
+<h3>۵-۳) فایل کانفیگ traccar.xml (نسخه نهایی با H2)</h3>
+<pre><code>sudo tee /opt/traccar/traccar.xml &gt; /dev/null &lt;&lt;'EOF'
+&lt;?xml version="1.0" encoding="UTF-8"?&gt;
+&lt;!DOCTYPE properties SYSTEM "http://java.sun.com/dtd/properties.dtd"&gt;
+&lt;properties&gt;
+    &lt;entry key='web.port'&gt;8082&lt;/entry&gt;
+    &lt;entry key='web.path'&gt;/opt/traccar/web&lt;/entry&gt;
+    &lt;entry key='media.path'&gt;/opt/traccar/media&lt;/entry&gt;
+
+    &lt;entry key='database.driver'&gt;org.h2.Driver&lt;/entry&gt;
+    &lt;entry key='database.url'&gt;jdbc:h2:./database/traccar&lt;/entry&gt;
+    &lt;entry key='database.user'&gt;sa&lt;/entry&gt;
+    &lt;entry key='database.password'&gt;&lt;/entry&gt;
+&lt;/properties&gt;
+EOF</code></pre>
+
+<div class="box problem">
+<h4>🐞 خطای رایج: <code>An XML properties document must contain the DOCTYPE declaration as defined by java.util.Properties</code></h4>
+<p>فایل کانفیگ تراکار از فرمت XML استاندارد <code>java.util.Properties</code> جاوا خوانده می‌شود و <b>خط DOCTYPE</b> در آن الزامی است (نسخه‌های بدون آن، با خطای SAXParseException رد می‌شوند). این خط به اینترنت دسترسی ندارد و داخل JDK تعریف شده است — هر وقت به فایل entry جدید اضافه می‌کنید، DOCTYPE را حفظ کنید.</p>
+</div>
+
+<div class="box problem">
+<h4>🐞 خطای رایج: <code>HikariPool-1 - dataSource or dataSourceClassName or jdbcUrl is required</code></h4>
+<p>در تراکار 6.17 (نسخه‌های Gradle)، پیش‌فرض‌های دیتابیس دیگر داخل برنامه جاسازی نمی‌شود و باید ۴ خط <code>database.*</code> صریحاً در فایل کانفیگ نوشته شود (همان که در کانفیگ بالا آمده: درایور H2، کاربر <code>sa</code> و رمز خالی).</p>
+</div>
+
+<div class="box problem">
+<h4>🐞 خطای رایج: <code>Non-existent directory: /opt/traccar/schema</code></h4>
+<p>در نسخه‌های جدید، فایل‌های schema (Liquibase) داخل jar نیستند و باید پوشه <code>schema/</code> سورس، کنار سرور کپی شود (دستور در ۵-۱). اسکریپت deploy بخش ۷ هم این پوشه را به‌روز نگه می‌دارد.</p>
+</div>
+
+<h3>۵-۴) اجرای دستی برای تست</h3>
+<pre><code>cd /opt/traccar
+sudo -u traccar java -cp "traccar.jar:lib/*" org.traccar.Main /opt/traccar/traccar.xml</code></pre>
+
+<div class="box problem">
+<h4>🐞 خطای رایج: <code>RuntimeException: Configuration file is not provided</code></h4>
+<p>در نسخه 6.17، کلاس <code>Main</code> مسیر کانفیگ را به‌صورت <b>آرگومان خط فرمان</b> می‌خواند؛ اگر داده نشود به‌دنبال فایل <code>./debug.xml</code> می‌گردد و بدون آن همین خطا می‌دهد. راه‌حل: مسیر کانفیگ را به‌عنوان <b>آخرین آرگومان</b> اضافه کنید (همان که در دستور بالا آمده). این نکته در فایل systemd هم اعمال شده است.</p>
+</div>
+
+<p>خروجی موفق: لاگ‌های راه‌اندازی + اجرای Liquibase + پیام شروع سرور. سپس در مرورگر <code>http://localhost:8082</code> با <code>admin</code> / <code>admin</code> وارد شوید. با <code>Ctrl+C</code> متوقف کنید و به سراغ سرویس بروید.</p>
+<a class="top-link" href="#toc">⬆ بازگشت به فهرست</a>
+</section>
+
+<section id="systemd">
+<h2>۶) سرویس systemd (اجرای دائمی)</h2>
+
+<h3>۶-۱) ساخت فایل سرویس</h3>
+<pre><code>sudo tee /etc/systemd/system/traccar.service &gt; /dev/null &lt;&lt;'EOF'
+[Unit]
+Description=Traccar GPS Tracking Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=traccar
+WorkingDirectory=/opt/traccar
+ExecStart=/usr/bin/java -Xmx1024m -cp "/opt/traccar/traccar.jar:/opt/traccar/lib/*" org.traccar.Main /opt/traccar/traccar.xml
+SuccessExitStatus=143
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+EOF</code></pre>
+
+<div class="box info">
+<h4>ℹ️ نکات کلیدی این فایل</h4>
+<ul>
+<li>مسیر کانفیگ <code>/opt/traccar/traccar.xml</code> به‌عنوان <b>آخرین آرگومان</b> — الزام نسخه 6.17</li>
+<li><code>WorkingDirectory=/opt/traccar</code> — دیتابیس، لاگ و پوشه schema نسبت به همین مسیر پیدا می‌شوند</li>
+<li><code>Restart=on-failure</code> — کرش خودکار جبران می‌شود</li>
+<li><code>-Xmx1024m</code> — سقف رم؛ با زیاد شدن دستگاه‌ها می‌توانید به <code>2048m</code> افزایش دهید</li>
+</ul>
+</div>
+
+<h3>۶-۲) فعال‌سازی و بررسی</h3>
+<pre><code>sudo systemctl daemon-reload
+sudo systemctl enable --now traccar
+systemctl status traccar --no-pager      # باید Active: active (running) باشد
+journalctl -u traccar -n 30 --no-pager</code></pre>
+
+<div class="box warn">
+<h4>⚠️ وارنینگ «unit file changed on disk»</h4>
+<p>اگر systemd نوشت <code>Warning: The unit file ... changed on disk. Run 'systemctl daemon-reload'</code> فقط کافی است <code>sudo systemctl daemon-reload</code> اجرا کنید — بی‌خطر است.</p>
+</div>
+
+<h3>۶-۳) بلافاصله رمز ادمین را عوض کنید</h3>
+<p>در رابط وب: <b>Settings → Users → admin → Edit</b> و تغییر رمز پیش‌فرض <code>admin</code>.</p>
+
+<h3>۶-۴) دستورات روزمره</h3>
+<pre><code>sudo systemctl restart traccar       # ری‌استارت
+sudo systemctl stop traccar          # توقف
+journalctl -u traccar -f             # لاگ زنده (خروج: Ctrl+C)
+less /opt/traccar/logs/tracker-server.log   # فایل لاگ دائمی</code></pre>
+<a class="top-link" href="#toc">⬆ بازگشت به فهرست</a>
+</section>
+
+<section id="deploy-script">
+<h2>۷) اسکریپت deploy و چرخه آپدیت از فورک</h2>
+<p>این اسکریپت «قلب» چرخه به‌روزرسانی است: هر تغییر در فورک را می‌گیرد، بیلد می‌کند، سرویس را با نسخه جدید بالا می‌آورد — بدون دست‌زدن به کانفیگ، دیتابیس و لاگ‌های شما.</p>
+
+<h3>۷-۱) ساخت اسکریپت (نسخه نهایی شامل schema)</h3>
+<pre><code>tee ~/traccar-deploy.sh &gt; /dev/null &lt;&lt;'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+
+SRC="$HOME/traccar"
+DEPLOY="/opt/traccar"
+
+echo "==> 1) دریافت آخرین تغییرات از fork"
+cd "$SRC"
+git pull --ff-only origin master
+git submodule update --init --recursive
+
+echo "==> 2) بیلد رابط وب"
+cd "$SRC/traccar-web"
+npm ci
+npm run build
+
+echo "==> 3) بیلد سرور"
+cd "$SRC"
+./gradlew -q assemble
+
+echo "==> 4) توقف سرویس و جایگزینی فایل‌ها"
+sudo systemctl stop traccar
+sudo cp target/tracker-server.jar "$DEPLOY/traccar.jar"
+sudo rm -rf "$DEPLOY/lib" "$DEPLOY/web" "$DEPLOY/schema"
+sudo cp -r target/lib "$DEPLOY/lib"
+sudo cp -r traccar-web/build "$DEPLOY/web"
+sudo cp -r schema "$DEPLOY/schema"
+sudo chown -R traccar:traccar "$DEPLOY"
+
+echo "==> 5) اجرای مجدد سرویس"
+sudo systemctl start traccar
+sleep 5
+systemctl --no-pager status traccar | head -n 5
+EOF
+chmod +x ~/traccar-deploy.sh</code></pre>
+
+<div class="box tip">
+<h4>✅ این اسکریپت به چه چیزهایی دست نمی‌زند؟</h4>
+<p>فایل <code>/opt/traccar/traccar.xml</code> و پوشه‌های <code>database/</code>، <code>logs/</code> و <code>media/</code> — یعنی داده‌ها و تنظیمات شما بین آپدیت‌ها کاملاً حفظ می‌شوند.</p>
+</div>
+
+<h3>۷-۲) چرخه کاری از این به بعد</h3>
+<table>
+<tr><th>سناریو</th><th>مراحل</th></tr>
+<tr>
+<td>کد را روی همین سرور ویرایش می‌کنید</td>
+<td><code>git add -A &amp;&amp; git commit -m "توضیح"</code> ← <code>git push origin master</code> ← <code>bash ~/traccar-deploy.sh</code></td>
+</tr>
+<tr>
+<td>کد را روی ماشین دیگری ویرایش می‌کنید</td>
+<td>آنجا <code>git push</code> به فورک ← روی سرور فقط <code>bash ~/traccar-deploy.sh</code></td>
+</tr>
+</table>
+
+<div class="box warn">
+<h4>⚠️ اگر <code>git pull --ff-only</code> رد شد</h4>
+<p>یعنی روی سرور کامیت محلی دارید. قانون: سرور فقط «مصرف‌کننده» فورک است — تغییرات را از ماشین توسعه push کنید و روی سرور فقط pull بگیرید.</p>
+</div>
+<a class="top-link" href="#toc">⬆ بازگشت به فهرست</a>
+</section>
+
+<section id="upstream">
+<h2>۸) همگام‌سازی با upstream (اختیاری)</h2>
+<div class="box info">
+<h4>ℹ️ تصمیم این پروژه: sync انجام نمی‌شود</h4>
+<p>فورک <code>mstfa-4/traccar</code> مستقل است و سرور از همان بیلد می‌شود؛ هیچ وابستگی‌ای به مخزن اصلی نیست و انجام‌ندادن این بخش کاملاً درست است. تنها پیامد: وصله‌های امنیتی و فیچرهای رسمی تیم تراکار به‌صورت خودکار نمی‌رسند. هر وقت خواستید، دستورات زیر در دسترس است.</p>
+</div>
+<pre><code>cd ~/traccar
+git fetch upstream
+git checkout master
+git merge upstream/master
+git submodule update --init --recursive   # اگر نسخه traccar-web عوض شده باشد
+# در صورت تعارض: فایل‌ها را اصلاح، بعد git add -A و git commit
+bash ~/traccar-deploy.sh                  # تست بیلد قبل از push
+git push origin master</code></pre>
+<div class="box tip">
+<h4>✅ توصیه در صورت استفاده</h4>
+<p>هر ۱–۲ هفته sync کنید؛ هرچه فاصله با upstream بیشتر شود، احتمال تعارض و دردسر (مثل مهاجرت Maven→Gradle) بیشتر می‌شود.</p>
+</div>
+<a class="top-link" href="#toc">⬆ بازگشت به فهرست</a>
+</section>
+
+<section id="postgres">
+<h2>۹) مهاجرت به PostgreSQL</h2>
+<p>پیش‌فرض تراکار دیتابیس داخلی H2 است — برای تست عالی است ولی برای داده واقعی قابل اتکا نیست. مهاجرت را <b>قبل از ثبت داده‌های مهم</b> انجام دهید، چون داده‌های H2 خودکار منتقل نمی‌شوند.</p>
+
+<h3>۹-۱) نصب و ساخت دیتابیس</h3>
+<pre><code>sudo apt install -y postgresql
+sudo -u postgres psql -c "CREATE DATABASE traccar;"
+sudo -u postgres psql -c "CREATE USER traccar WITH PASSWORD 'رمز-قوی-خودتان';"
+sudo -u postgres psql -c "ALTER DATABASE traccar OWNER TO traccar;"</code></pre>
+
+<div class="box warn">
+<h4>⚠️ خط آخر ضروری است</h4>
+<p>در PostgreSQLهای جدید (15+) بدون owner بودن دیتابیس، تراکار نمی‌تواند جداولش را بسازد.</p>
+</div>
+
+<h3>۹-۲) تغییر کانفیگ (فایل کامل جایگزین می‌شود)</h3>
+<pre><code>sudo tee /opt/traccar/traccar.xml &gt; /dev/null &lt;&lt;'EOF'
+&lt;?xml version="1.0" encoding="UTF-8"?&gt;
+&lt;!DOCTYPE properties SYSTEM "http://java.sun.com/dtd/properties.dtd"&gt;
+&lt;properties&gt;
+    &lt;entry key='web.port'&gt;8082&lt;/entry&gt;
+    &lt;entry key='web.path'&gt;/opt/traccar/web&lt;/entry&gt;
+    &lt;entry key='media.path'&gt;/opt/traccar/media&lt;/entry&gt;
+
+    &lt;entry key='database.driver'&gt;org.postgresql.Driver&lt;/entry&gt;
+    &lt;entry key='database.url'&gt;jdbc:postgresql://localhost:5432/traccar&lt;/entry&gt;
+    &lt;entry key='database.user'&gt;traccar&lt;/entry&gt;
+    &lt;entry key='database.password'&gt;رمز-قوی-خودتان&lt;/entry&gt;
+&lt;/properties&gt;
+EOF
+sudo systemctl restart traccar
+journalctl -u traccar -n 30 --no-pager</code></pre>
+<p>دفعه اول مهاجرت جداول اجرا می‌شود و از آن پس تراکار روی PostgreSQL کار می‌کند. اسکریپت بکاپ بخش ۱۴ به‌طور خودکار نوع دیتابیس را تشخیص می‌دهد.</p>
+
+<h3>۹-۳) بکاپ‌گیری دیتابیس</h3>
+<pre><code># PostgreSQL (آنلاین):
+sudo -u postgres pg_dump traccar &gt; ~/traccar-backup-$(date +%F).sql
+
+# H2 (فقط با سرویس متوقف):
+sudo systemctl stop traccar
+sudo tar czf ~/traccar-h2-backup-$(date +%F).tar.gz -C /opt/traccar database
+sudo systemctl start traccar</code></pre>
+<a class="top-link" href="#toc">⬆ بازگشت به فهرست</a>
+</section>
+
+<section id="firewall">
+<h2>۱۰) فایروال، پورت‌ها و امنیت پایه</h2>
+<h3>۱۰-۱) قوانین ufw</h3>
+<pre><code>sudo ufw allow 22/tcp      # مدیریت SSH (اول این — وگرنه خودتان را قفل می‌کنید!)
+sudo ufw allow 80/tcp      # ورود گواهی Let's Encrypt
+sudo ufw allow 443/tcp     # رابط وب HTTPS
+sudo ufw allow 5055/tcp    # Traccar Client / OsmAnd روی گوشی
+sudo ufw allow 5023/tcp    # ردیاب‌های Teltonika
+sudo ufw enable
+sudo ufw status verbose</code></pre>
+
+<div class="box problem">
+<h4>🐞 اشتباه رایج واقعی: پورت 80 و 443 را فراموش کردن</h4>
+<p>اگر بعد از فعال‌کردن ufw، هنگام certbot خطای <code>Timeout during connect (likely firewall problem)</code> گرفتید، تقریباً همیشه یعنی قوانین 80/443 اضافه نشده‌اند و پیش‌فرض <code>deny (incoming)</code> جلوی سرور Let's Encrypt را می‌گیرد. (بخش ۱۲ را ببینید.)</p>
+</div>
+
+<div class="box warn">
+<h4>⚠️ پورت 8082 را از بیرون باز نگه ندارید</h4>
+<p>پس از فعال شدن HTTPS، قانون <code>sudo ufw delete allow 8082/tcp</code> را اجرا کنید. وب باید فقط از مسیر Nginx/HTTPS سرو شود؛ دسترسی محلی از طریق <code>127.0.0.1:8082</code> (که Nginx استفاده می‌کند) به ufw ربطی ندارد و سر جایش است.</p>
+</div>
+
+<h3>۱۰-۲) پورت‌های دستگاه‌ها</h3>
+<table>
+<tr><th>پورت</th><th>کاربرد</th></tr>
+<tr><td>8082</td><td>وب محلی (فقط داخلی، از طریق Nginx پروکسی می‌شود)</td></tr>
+<tr><td>443 / 80</td><td>وب عمومی HTTPS / دریافت گواهی</td></tr>
+<tr><td>5055</td><td>اپ Traccar Client / OsmAnd</td></tr>
+<tr><td>5023</td><td>ردیاب‌های Teltonika</td></tr>
+</table>
+<p>پورت سایر پروتکل‌ها را در سورس تراکار ببینید و با همان الگوی <code>sudo ufw allow پورت/tcp</code> باز کنید.</p>
+
+<h3>۱۰-۳) چک‌لیست امنیت</h3>
+<ul>
+<li>رمز <code>admin</code> عوض شده باشد ✓</li>
+<li>کاربر عادی برای استفاده روزانه بسازید؛ از admin فقط برای مدیریت استفاده کنید</li>
+<li>وب فقط از مسیر HTTPS سرو شود (بخش ۱۲)</li>
+<li>بکاپ منظم دیتابیس (بخش ۱۴)</li>
+<li>آپگرید دوره‌ای سیستم‌عامل: <code>sudo apt update &amp;&amp; sudo apt upgrade</code></li>
+</ul>
+<a class="top-link" href="#toc">⬆ بازگشت به فهرست</a>
+</section>
+
+<section id="net">
+<h2>۱۱) انتشار روی اینترنت: DNS و MikroTik CCR2004</h2>
+
+<h3>۱۱-۱) رکورد DNS</h3>
+<ul>
+<li>در پنل مدیریت دامنه، رکورد <b>A</b> بسازید: <code>keyhangps.cloud</code> ← <code>2.180.25.47</code> (TTL حدود 300)</li>
+<li>تأیید: <code>nslookup keyhangps.cloud</code> باید آی‌پی ثابت را برگرداند</li>
+</ul>
+
+<h3>۱۱-۲) آی‌پی داخلی ثابت سرور (Static DHCP Lease — روش پیشنهادی)</h3>
+<p>چون سرور با DHCP آی‌پی می‌گیرد، بهتر است رزرو را روی خود میکروتیک انجام دهید (بدون تغییر در اوبونتو، بدون تداخل با DHCP). MAC سرور را با <code>ip link show</code> ببینید:</p>
+<pre><code># در WinBox → Terminal:
+/ip dhcp-server lease make-static [find mac-address=aa:bb:cc:dd:ee:ff]
+/ip dhcp-server lease set [find mac-address=aa:bb:cc:dd:ee:ff] address=192.168.88.123</code></pre>
+<p>سپس روی اوبونتو شبکه را قطع‌ووصل (یا ری‌استارت) کنید و با <code>ip a</code> تأیید کنید که <code>192.168.88.123</code> گرفته شده و اینترنت هم کار می‌کند.</p>
+
+<div class="box info">
+<h4>ℹ️ روش جایگزین: آی‌پی ثابت روی خود اوبونتو</h4>
+<p>Settings → Network → gear → IPv4 → Manual با مقادیر <code>192.168.88.123/24</code>، Gateway <code>192.168.88.1</code>، DNS <code>192.168.88.1, 8.8.8.8</code>. در این حالت مطمئن شوید DHCP میکروتیک آن آی‌پی را به دستگاه دیگری ندهد.</p>
+</div>
+
+<h3>۱۱-۳) قوانین Port Forwarding (مقادیر واقعی این پروژه)</h3>
+<pre><code># اگر قوانین قدیمی/placeholder دارید اول پاک کنید:
+/ip firewall nat remove [find comment~"Traccar"]
+
+/ip firewall nat
+add chain=dstnat dst-address=2.180.25.47 protocol=tcp dst-port=443 action=dst-nat to-addresses=192.168.88.123 to-ports=443 comment="Traccar Web HTTPS"
+add chain=dstnat dst-address=2.180.25.47 protocol=tcp dst-port=80 action=dst-nat to-addresses=192.168.88.123 to-ports=80 comment="Traccar HTTP LetsEncrypt"
+add chain=dstnat dst-address=2.180.25.47 protocol=tcp dst-port=5055 action=dst-nat to-addresses=192.168.88.123 to-ports=5055 comment="Traccar Client OsmAnd"
+add chain=dstnat dst-address=2.180.25.47 protocol=tcp dst-port=5023 action=dst-nat to-addresses=192.168.88.123 to-ports=5023 comment="Teltonika"
+
+# Hairpin NAT — برای وصل‌شدن از داخل LAN با دامنه:
+add chain=srcnat src-address=192.168.88.0/24 dst-address=192.168.88.123 protocol=tcp dst-port=443 action=masquerade comment="Traccar Hairpin"</code></pre>
+
+<div class="box warn">
+<h4>⚠️ قوانین مهم</h4>
+<ul>
+<li>پورت <b>8082 هرگز فوروارد نشود</b> — وب فقط از مسیر HTTPS عبور می‌کند.</li>
+<li>پیش‌فرض RouterOS یک قانون drop روی forward دارد که ترافیک DSTNAT‌شده را مجاز می‌گذارد؛ اگر فایروال دستکاری شده، بررسی کنید: <code>/ip firewall filter print where chain=forward</code></li>
+</ul>
+</div>
+
+<h3>۱۱-۴) بکاپ خودکار روتر</h3>
+<pre><code>/system scheduler add name=daily-backup interval=1d start-time=03:30:00 \
+  on-event="/system backup save name=ccr-auto; /export file=ccr-auto-config"</code></pre>
+<p>فایل‌ها در WinBox → Files ذخیره می‌شوند؛ هر چند وقت یک‌بار دانلودشان کنید.</p>
+<a class="top-link" href="#toc">⬆ بازگشت به فهرست</a>
+</section>
+
+<section id="nginx">
+<h2>۱۲) Nginx و گواهی HTTPS</h2>
+<p>تراکار مستقیم به اینترنت داده نمی‌شود؛ Nginx با گواهی رایگان Let's Encrypt جلویش می‌نشیند. پیش‌نیاز: بخش ۱۱ انجام شده باشد (پورت‌های 80/443 فوروارد شده باشند).</p>
+
+<h3>۱۲-۱) نصب و کانفیگ سایت</h3>
+<pre><code>sudo apt install -y nginx certbot python3-certbot-nginx
+
+sudo tee /etc/nginx/sites-available/traccar &gt; /dev/null &lt;&lt;'EOF'
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name keyhangps.cloud;
+
+    client_max_body_size 0;
+
+    location / {
+        proxy_pass http://127.0.0.1:8082;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+    }
+}
+EOF
+
+sudo ln -sf /etc/nginx/sites-available/traccar /etc/nginx/sites-enabled/traccar
+sudo rm -f /etc/nginx/sites-enabled/default
+sudo nginx -t
+sudo systemctl reload nginx
+curl -I http://localhost    # باید پاسخ HTTP بدهد</code></pre>
+
+<div class="box info">
+<h4>ℹ️ چرا بلوک map لازم است؟</h4>
+<p>نقشه زنده رابط وب تراکار روی <b>WebSocket</b> کار می‌کند. بلوک <code>map</code> به Nginx می‌گوید هدر Connection را فقط در درخواست‌های WebSocket درست ارسال کند؛ بدون آن، نقشه زنده قطع‌ووصل می‌شود.</p>
+</div>
+
+<div class="box problem">
+<h4>🐞 مشکل رایج: کپی ناقص heredoc هنگام پیست</h4>
+<p>اگر هنگام پیست بلوک <code>tee ... &lt;&lt;'EOF'</code> ترمینال به‌جای اجرا، خطوط <code>&gt;</code> نشان داد، یعنی پیست شکسته و heredoc بسته نشده — با <code>Ctrl+C</code> لغو کنید و به‌جای tee از روش <code>sudo nano /etc/nginx/sites-available/traccar</code> و پیست مستقیم محتوا استفاده کنید، سپس چهار دستور <code>ln -sf</code> و <code>rm default</code> و <code>nginx -t</code> و <code>reload</code>.</p>
+</div>
+
+<h3>۱۲-۲) دریافت گواهی HTTPS</h3>
+<pre><code>sudo certbot --nginx -d keyhangps.cloud --redirect</code></pre>
+<p>خروجی موفق: <code>Congratulations! ... successfully enabled HTTPS</code>. تمدید گواهی خودکار انجام می‌شود.</p>
+
+<div class="box problem">
+<h4>🐞 خطای رایج: <code>Timeout during connect (likely firewall problem)</code></h4>
+<p>یعنی سرور Let's Encrypt به پورت 80 آی‌پی شما نمی‌رسد. به ترتیب بررسی کنید:</p>
+<ol>
+<li><b>ufw:</b> <code>sudo ufw status verbose</code> — اگر 80/443 در لیست ALLOW نیست: <code>sudo ufw allow 80/tcp</code> و <code>sudo ufw allow 443/tcp</code></li>
+<li><b>Nginx:</b> <code>ss -tlnp | grep ':80 '</code> و <code>curl -I http://192.168.88.123/</code> باید جواب بدهد</li>
+<li><b>نات میکروتیک:</b> <code>/ip firewall nat print stats where chain=dstnat</code> — با تست از شبکه بیرونی، شمارنده قانون پورت 80 باید زیاد شود</li>
+<li><b>CGNAT:</b> <code>/ip address print</code> — اینترفیس WAN باید خودِ <code>2.180.25.47</code> را داشته باشد؛ اگر آی‌پی خصوصی (10.x/100.64.x) دارد، آی‌پی شما پشت NAT مخابرات است → با ISP تماس بگیرید</li>
+<li><b>فیلتر ISP روی پورت 80:</b> اگر همه‌چیز سالم است ولی پورت 80 از بیرون timeout می‌دهد → راه‌حل جایگزین: احراز با DNS:
+<pre><code>sudo certbot certonly --manual --preferred-challenges dns -d keyhangps.cloud
+# سپس در پنل DNS رکورد TXT بسازید:
+#   Name: _acme-challenge    Value: رشته‌ای که certbot چاپ می‌کند
+# با nslookup -type=TXT _acme-challenge.keyhangps.cloud تأیید و Enter بزنید</code></pre>
+</li>
+</ol>
+</div>
+
+<h3>۱۲-۳) بعد از موفقیت</h3>
+<pre><code>sudo ufw delete allow 8082/tcp      # بستن وب رمزنگاری‌نشده از بیرون
+curl -I https://keyhangps.cloud     # تست از گوشی/شبکه بیرونی هم بزنید</code></pre>
+<a class="top-link" href="#toc">⬆ بازگشت به فهرست</a>
+</section>
+
+<section id="trackers">
+<h2>۱۳) اتصال ردیاب‌ها به سرور</h2>
+
+<h3>۱۳-۱) ثبت دستگاه در رابط وب</h3>
+<ol>
+<li><code>https://keyhangps.cloud</code> ← <b>Settings → Devices → + Add Device</b></li>
+<li><b>Name</b>: دلخواه — <b>Identifier</b>: IMEI دقیق ردیاب (Teltonika: ۱۵ رقم)</li>
+<li>پروتکل معمولاً خودکار شناسایی می‌شود؛ در صورت نیاز دستی: <code>teltonika</code></li>
+<li>دستگاه با آیکن خاکستری (آفلاین) اضافه می‌شود تا اولین داده برسد</li>
+</ol>
+
+<h3>۱۳-۲) تنظیم سمت ردیاب</h3>
+<table>
+<tr><th>نوع دستگاه</th><th>Server</th><th>Port</th><th>نکته</th></tr>
+<tr><td>ردیاب Teltonika (Configurator یا SMS)</td><td><code>keyhangps.cloud</code></td><td><code>5023</code></td><td>APN سیم‌کارت را هم تنظیم کنید</td></tr>
+<tr><td>اپ Traccar Client روی گوشی</td><td><code>http://keyhangps.cloud:5055</code></td><td>—</td><td>Device identifier = همان ID ثبت‌شده، Interval مثلاً 30s</td></tr>
+</table>
+
+<h3>۱۳-۳) تست و عیب‌یابی اتصال</h3>
+<pre><code># از شبکه بیرونی (هات‌اسپات گوشی):
+nc -zv keyhangps.cloud 5023
+
+# روی سرور — مشاهده زنده بسته‌های ردیاب:
+journalctl -u traccar -f</code></pre>
+<ul>
+<li>آیکن <b>سبز</b> = آنلاین و موقعیت می‌آید</li>
+<li>آیکن <b>آبی</b> = اتصال هست ولی ردیاب موقعیت نمی‌فرستد (ماهواره/سیم‌کارت را چک کنید)</li>
+<li>آیکن <b>خاکستری</b> = اتصالی نیست → فوروارد پورت و فایروال را بررسی کنید</li>
+</ul>
+<a class="top-link" href="#toc">⬆ بازگشت به فهرست</a>
+</section>
+
+<section id="backup">
+<h2>۱۴) بکاپ خودکار روزانه + بازیابی یک‌مرحله‌ای</h2>
+<p><b>محتوای هر بکاپ:</b> کل <code>/opt/traccar</code> (برنامه بیلدشده + کانفیگ + دیتابیس + عکس‌ها + schema)، فایل سرویس systemd، کانفیگ Nginx، گواهی HTTPS، اسکریپت deploy و خودِ اسکریپت بازیابی. <b>محل ذخیره:</b> <code>/var/backups/traccar</code> با نگهداری ۷ نسخه آخر.</p>
+
+<h3>۱۴-۱) اسکریپت بکاپ</h3>
+<pre><code>sudo tee /usr/local/bin/traccar-backup.sh &gt; /dev/null &lt;&lt;'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+
+BACKUP_DIR="/var/backups/traccar"
+DEPLOY="/opt/traccar"
+KEEP=7
+
+mkdir -p "$BACKUP_DIR"
+exec &gt;&gt; "$BACKUP_DIR/backup.log" 2&gt;&amp;1
+echo "===== $(date '+%F %T') — backup start ====="
+
+STAMP=$(date +%F-%H%M)
+OUT="$BACKUP_DIR/traccar-full-$STAMP.tar.gz"
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+# تشخیص نوع دیتابیس از روی کانفیگ
+DB_TYPE="h2"
+grep -qi "postgresql" "$DEPLOY/traccar.xml" &amp;&amp; DB_TYPE="postgresql"
+
+STOPPED=0
+if [ "$DB_TYPE" = "h2" ]; then
+  systemctl stop traccar          # H2 فقط در حالت توقف سازگار است
+  STOPPED=1
+fi
+
+mkdir -p "$TMP/etc/nginx"
+
+# 1) کل پوشه سرویس (بدون لاگ‌ها)
+tar czf "$TMP/opt-traccar.tar.gz" --exclude='traccar/logs' -C /opt traccar
+
+# 2) دیتابیس PostgreSQL (آنلاین و سازگار)
+if [ "$DB_TYPE" = "postgresql" ]; then
+  sudo -u postgres pg_dump traccar | gzip &gt; "$TMP/traccar-db.sql.gz"
+fi
+
+# 3) کانفیگ‌های سیستمی
+cp /etc/systemd/system/traccar.service "$TMP/" || true
+cp /etc/nginx/sites-available/traccar "$TMP/etc/nginx/" || true
+cp /home/mustafa/traccar-deploy.sh "$TMP/" || true
+
+# 4) اسکریپت بازیابی و گواهی HTTPS همراه بکاپ
+cp /usr/local/bin/traccar-restore.sh "$TMP/" || true
+tar czf "$TMP/letsencrypt.tar.gz" -C /etc letsencrypt || true
+
+if [ "$STOPPED" = "1" ]; then
+  systemctl start traccar
+fi
+
+# 5) ساخت آرشیو نهایی و تست سلامت
+tar czf "$OUT" -C "$TMP" .
+tar tzf "$OUT" &gt; /dev/null &amp;&amp; echo "archive integrity: OK"
+echo "backup file: $OUT ($(du -h "$OUT" | cut -f1))"
+
+# 6) سلامت سرویس بعد از چرخه توقف/اجرای مجدد
+systemctl is-active --quiet traccar || { systemctl restart traccar; echo "traccar restarted"; }
+
+# 7) نگهداری فقط ۷ نسخه آخر
+ls -1t "$BACKUP_DIR"/traccar-full-*.tar.gz | tail -n +$((KEEP+1)) | xargs -r rm -f
+
+# اگر مقصد دوم دارید، این خط را باز و مسیر بدهید:
+# rsync -a "$BACKUP_DIR"/ /mnt/backup-hdd/traccar/
+
+echo "===== $(date '+%F %T') — backup done ====="
+EOF
+sudo chmod +x /usr/local/bin/traccar-backup.sh</code></pre>
+
+
+<h3>جهت قطع اتصال به دیتابیس</h3>
+<h4>دستور اول: توقف سرویس Traccar</h4>
+<pre><code>
+sudo systemctl stop traccar
+</pre></code>
+<h4>دستور دوم: قطع تمام اتصال‌های فعال به دیتابیس Traccar</h4>
+<pre><code>
+sudo -u postgres psql -d postgres -c "
+SELECT pg_terminate_backend(pid)
+FROM pg_stat_activity
+WHERE datname = 'traccar'
+AND pid <> pg_backend_pid();
+"
+</pre></code>
+<h4>دستور سوم: اطمینان از قطع اتصال‌ها</h4>
+<pre><code>
+sudo -u postgres psql -d postgres -c "
+SELECT count(*)
+FROM pg_stat_activity
+WHERE datname = 'traccar';
+"
+</pre></code>
+<h5>نتیجه باید 0 باشد.</h5>
+
+<h4>دستور چهارم: اجرای مجدد بازیابی</h4>
+<pre><code>
+sudo bash /usr/local/bin/traccar-restore.sh /var/backups/traccar/traccar-full-2026-12-07-0300.tar.gz
+</code></pre>
+<h3>۱۴-۲) اسکریپت بازیابی خودکار</h3>
+<pre><code>sudo tee /usr/local/bin/traccar-restore.sh &gt; /dev/null &lt;&lt;'RESTOREEOF'
+#!/usr/bin/env bash
+# Usage: sudo bash traccar-restore.sh /var/backups/traccar/traccar-full-&lt;DATE&gt;.tar.gz
+set -euo pipefail
+
+ARCHIVE="${1:-}"
+[ -f "$ARCHIVE" ] || { echo "Usage: sudo bash $0 &lt;backup.tar.gz&gt;"; exit 1; }
+
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+echo "==> 1) باز کردن بکاپ..."
+tar xzf "$ARCHIVE" -C "$WORK"
+
+echo "==> 2) نصب پیش‌نیازها (روی سرور تازه؛ اگر موجود است رد می‌شود)..."
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y -qq openjdk-21-jdk nginx postgresql ufw || true
+
+echo "==> 3) ساخت کاربر سرویس..."
+id -u traccar &amp;&gt;/dev/null || useradd -r -M -s /usr/sbin/nologin traccar
+
+echo "==> 4) بازگردانی /opt/traccar (برنامه + کانفیگ + داده‌ها)..."
+rm -rf /opt/traccar
+mkdir -p /opt/traccar
+tar xzf "$WORK/opt-traccar.tar.gz" -C /opt
+mkdir -p /opt/traccar/logs /opt/traccar/database /opt/traccar/media
+
+echo "==> 5) بازگردانی systemd و nginx و گواهی HTTPS..."
+cp "$WORK/traccar.service" /etc/systemd/system/traccar.service
+systemctl daemon-reload
+if [ -f "$WORK/etc/nginx/traccar" ]; then
+  cp "$WORK/etc/nginx/traccar" /etc/nginx/sites-available/traccar
+  ln -sf /etc/nginx/sites-available/traccar /etc/nginx/sites-enabled/traccar
+  rm -f /etc/nginx/sites-enabled/default
+  nginx -t
+fi
+[ -f "$WORK/letsencrypt.tar.gz" ] &amp;&amp; tar xzf "$WORK/letsencrypt.tar.gz" -C /etc
+
+echo "==> 6) بازیابی دیتابیس PostgreSQL (اگر در بکاپ بود)..."
+if [ -f "$WORK/traccar-db.sql.gz" ]; then
+  systemctl enable --now postgresql
+  DBPASS=$(grep -oP "key='database.password'&gt;\K[^&lt;]+" /opt/traccar/traccar.xml || true)
+  sudo -u postgres psql -tc "SELECT 1 FROM pg_roles WHERE rolname='traccar'" | grep -q 1 || \
+    sudo -u postgres psql -c "CREATE USER traccar WITH PASSWORD '${DBPASS}';"
+  sudo -u postgres psql -c "DROP DATABASE IF EXISTS traccar;"
+  sudo -u postgres psql -c "CREATE DATABASE traccar OWNER traccar;"
+  gunzip -c "$WORK/traccar-db.sql.gz" | sudo -u postgres psql -d traccar -q
+fi
+# اگر H2 باشد، دیتابیس به‌همراه /opt/traccar در گام 4 برمی‌گردد
+
+echo "==> 7) فایروال..."
+for P in 22 80 443 5055 5023; do ufw allow $P/tcp &gt;/dev/null 2&gt;&amp;1 || true; done
+ufw --force enable &gt;/dev/null 2&gt;&amp;1 || true
+
+echo "==> 8) راه‌اندازی..."
+chown -R traccar:traccar /opt/traccar
+systemctl enable --now traccar
+systemctl reload nginx 2&gt;/dev/null || systemctl restart nginx
+sleep 5
+systemctl --no-pager status traccar | head -n 5
+echo "==> بازیابی کامل شد. آدرس https://keyhangps.cloud را تست کنید."
+RESTOREEOF
+sudo chmod +x /usr/local/bin/traccar-restore.sh</code></pre>
+
+<h3>۱۴-۳) تایمر هر ۲۴ ساعت (ساعت ۳ بامداد)</h3>
+<pre><code>sudo tee /etc/systemd/system/traccar-backup.service &gt; /dev/null &lt;&lt;'EOF'
+[Unit]
+Description=Daily full Traccar backup
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/traccar-backup.sh
+EOF
+
+sudo tee /etc/systemd/system/traccar-backup.timer &gt; /dev/null &lt;&lt;'EOF'
+[Unit]
+Description=Run Traccar backup every 24 hours
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+
+sudo systemctl daemon-reload
+sudo systemctl enable --now traccar-backup.timer
+systemctl list-timers --no-pager | grep backup</code></pre>
+<p><code>Persistent=true</code> یعنی اگر سرور ساعت ۳ خاموش بود، به‌محض روشن‌شدن بکاپ جبرانی می‌گیرد.</p>
+
+<h3>۱۴-۴) تست فوری و بررسی</h3>
+<pre><code>sudo systemctl start traccar-backup.service    # اجرای دستی همین الان
+ls -lh /var/backups/traccar/
+tail -n 20 /var/backups/traccar/backup.log     # باید backup done و archive integrity: OK باشد</code></pre>
+
+<h3>۱۴-۵) بازیابی — دو سناریو</h3>
+<table>
+<tr><th>سناریو</th><th>مراحل</th></tr>
+<tr>
+<td><b>A — خرابی نرم‌افزاری روی همین سرور</b></td>
+<td><code>sudo bash /usr/local/bin/traccar-restore.sh /var/backups/traccar/traccar-full-تاریخ.tar.gz</code><br>همین یک دستور — همه‌چیز برمی‌گردد و سرویس بالا می‌آید.</td>
+</tr>
+<tr>
+<td><b>B — سرور کاملاً از دست رفته، اوبونتوی تازه</b></td>
+<td>۱) اوبونتوی تازه + اینترنت ← ۲) کپی آخرین بکاپ به سرور (USB یا scp) ← ۳) <code>mkdir /tmp/restore &amp;&amp; tar xzf traccar-full-*.tar.gz -C /tmp/restore traccar-restore.sh</code> ← ۴) <code>sudo bash /tmp/restore/traccar-restore.sh /path/to/backup.tar.gz</code><br>چون برنامه‌های بیلدشده و گواهی HTTPS داخل بکاپ هستند، نیازی به گیت‌هاب/بیلد/گواهی جدید نیست.</td>
+</tr>
+</table>
+
+<div class="box warn">
+<h4>⚠️ قانون طلایی: بکاپ باید از سرور خارج شود</h4>
+<p>بکاپ روی همان دیسک، در خرابی هارد بی‌ارزش است. مسیر دوم تعیین کنید:</p>
+<pre><code># هارد اکسترنال:
+rsync -a --delete /var/backups/traccar/ /mnt/backup-hdd/traccar/
+# سرور یا NAS دیگر:
+rsync -a -e ssh /var/backups/traccar/ user@192.168.88.x:/mnt/backups/traccar/</code></pre>
+<p>می‌توانید همین خط را داخل اسکریپت بکاپ از حالت کامنت خارج کنید تا خودکار انجام شود.</p>
+</div>
+<a class="top-link" href="#toc">⬆ بازگشت به فهرست</a>
+</section>
+
+<section id="image">
+<h2>۱۵) ایمیج کامل دیسک (دستی و دوره‌ای)</h2>
+<p>لایه دوم پشتیبان‌گیری: کپی بیت‌به‌بیت کل دیسک (سیستم‌عامل + همه‌چیز). <b>دستی و ماهانه</b> یا بعد از تغییرات بزرگ — نه روزانه، چون سرور باید خاموش شود و حجم عظیمی دارد.</p>
+
+<h3>۱۵-۱) Clonezilla (پیشنهادی)</h3>
+<p><b>تهیه یک‌بار:</b> ایمیج ISO «Clonezilla Live» از clonezilla.org → با balenaEtcher روی فلش ۲+ گیگ → هارد اکسترنال با فضای آزاد ≥ فضای مصرفی دیسک.</p>
+<p><b>گرفتن ایمیج (ماهانه، شب هنگام):</b> سرور را خاموش کنید ← فلش و هارد اکسترنال وصل ← بوت از فلش ← <code>device-image</code> ← <code>local_dev</code> ← هارد اکسترنال به‌عنوان محل ذخیره ← <code>Beginner mode</code> ← <b><code>savedisk</code></b> ← اسم ایمیج ← انتخاب کل دیسک داخلی ← تأیید و اجرا.</p>
+<p><b>بازیابی:</b> بوت از همان فلش ← <code>device-image</code> ← <code>local_dev</code> ← هارد اکسترنال ← <code>Beginner</code> ← <b><code>restoredisk</code></b> ← انتخاب ایمیج و دیسک مقصد ← ری‌استارت بدون فلش.</p>
+
+<h3>۱۵-۲) dd (ساده ولی حجیم و کند)</h3>
+<pre><code># از داخل Ubuntu Live USB (نه از روی خود سیستم در حال اجرا):
+lsblk -o NAME,SIZE,MODEL        # دیسک داخلی (مثلاً nvme0n1) و هارد اکسترنال را شناسایی کنید
+sudo mount /dev/sdX1 /mnt
+sudo dd if=/dev/nvme0n1 bs=4M status=progress conv=sync,noerror | gzip &gt; /mnt/traccar-disk-$(date +%F).img.gz
+
+# بازیابی:
+gunzip -c /mnt/traccar-disk-تاریخ.img.gz | sudo dd of=/dev/nvme0n1 bs=4M status=progress</code></pre>
+
+<div class="box problem">
+<h4>🐞 هشدار حیاتی dd</h4>
+<p>هر چیزی که در <code>of=</code> بنویسید بدون سؤال نابود می‌شود («disk destroyer»). اسم دیسک را حداقل دو بار با <code>lsblk</code> چک کنید. قید دیگر: دیسک مقاید باید ≥ دیسک منبع باشد.</p>
+</div>
+
+<h3>۱۵-۳) ترکیب طلایی دو لایه</h3>
+<pre><code>روزانه (خودکار):  traccar-backup.timer  →  آرشیو سرویس + ابزار بازیابی + گواهی
+ماهانه (دستی):    Clonezilla savedisk   →  ایمیج کامل دیسک
+بازیابی در بحران:  1) Restore ایمیج دیسک (حتی اگر قدیمی باشد)
+                  2) سپس: sudo bash traccar-restore.sh &lt;آخرین بکاپ روزانه&gt;
+                  → سیستم‌عامل از ایمیج + داده‌های به‌روز از بکاپ روزانه</code></pre>
+
+<div class="box tip">
+<h4>✅ تمرین بازیابی</h4>
+<p>بعد از راه‌اندازی، یک بار بازیابی را روی اوبونتوی آزمایشی یا در VM تمرین کنید تا در روز بحران دستورات غریبه نباشند. ایمیج «شماره صفر» را بعد از اتمام نصب اولیه هم بگیرید.</p>
+</div>
+<a class="top-link" href="#toc">⬆ بازگشت به فهرست</a>
+</section>
+
+<section id="troubles">
+<h2>۱۶) جدول جامع رفع اشکال (همه مشکلات واقعی این مسیر)</h2>
+<p>این جدول، خلاصه تمام خطاهایی است که در مسیر واقعی راه‌اندازی رخ داد و راه‌حل آن‌ها — با شماره بخش مربوطه.</p>
+<table>
+<tr><th style="width:34%">خطا / علامت</th><th style="width:28%">علت</th><th>راه‌حل</th></tr>
+<tr>
+<td><code>-E: command not found</code> هنگام نصب Node</td>
+<td>شکستن دستور pipe هنگام کپی/پیست؛ <code>-E</code> به‌عنوان برنامه اجرا شده</td>
+<td>بدون pipe: دانلود اسکریپت با <code>curl -o</code> و اجرای جداگانه (بخش ۲)</td>
+</tr>
+<tr>
+<td><code>sh: 1: vite: not found</code></td>
+<td>npm install ناقص یا رد شدن devDependencies (NODE_ENV=production یا omit=dev) یا خطای شبکه</td>
+<td><code>unset NODE_ENV</code>، <code>npm config delete omit</code>، نصب تمیز مجدد، در صورت تحریم mirror <code>registry.npmmirror.com</code> (بخش ۴)</td>
+</tr>
+<tr>
+<td><code>npm WARN deprecated ...</code> و <code>33 vulnerabilities</code></td>
+<td>پکیج‌های قدیمی داخل خود پروژه</td>
+<td>طبیعی است؛ به‌ویژه <b><code>npm audit fix --force</code> اجرا نکنید</b> (بخش ۴)</td>
+</tr>
+<tr>
+<td><code>cp: cannot stat '...tracker-server.js'</code></td>
+<td>غلط تایپی پسوند — یا بیلد انجام نشده</td>
+<td><code>.jar</code> صحیح است؛ با <code>ls ~/traccar/target</code> چک کنید و در صورت خالی بودن <code>./gradlew assemble</code> (بخش ۵)</td>
+</tr>
+<tr>
+<td><code>RuntimeException: Configuration file is not provided</code></td>
+<td>نسخه 6.17 مسیر کانفیگ را به‌صورت آرگومان خط فرمان می‌خواهد (بدون آن دنبال <code>./debug.xml</code> می‌گردد)</td>
+<td>مسیر کانفیگ را به‌عنوان آخرین آرگومان بدهید — در دستور دستی و در <code>ExecStart</code> systemd (بخش ۵ و ۶)</td>
+</tr>
+<tr>
+<td><code>An XML properties document must contain the DOCTYPE declaration</code></td>
+<td>فایل کانفیگ باید از فرمت <code>java.util.Properties</code> با DOCTYPE باشد</td>
+<td>خط <code>&lt;!DOCTYPE properties SYSTEM "http://java.sun.com/dtd/properties.dtd"&gt;</code> را حفظ کنید (بخش ۵)</td>
+</tr>
+<tr>
+<td><code>FileNotFoundException: ./logs/tracker-server.log</code></td>
+<td>پوشه لاگ وجود ندارد؛ تراکار فقط فایل را می‌سازد نه پوشه را</td>
+<td><code>sudo mkdir -p /opt/traccar/{logs,database,media}</code> + <code>chown</code> (بخش ۵)</td>
+</tr>
+<tr>
+<td><code>HikariPool-1 - dataSource or ... jdbcUrl is required</code></td>
+<td>نسخه 6.17 پیش‌فرض دیتابیس داخلی ندارد</td>
+<td>۴ خط <code>database.*</code> را صریحاً در <code>traccar.xml</code> بنویسید (بخش ۵ و ۹)</td>
+</tr>
+<tr>
+<td><code>Non-existent directory: /opt/traccar/schema</code></td>
+<td>در نسخه‌های جدید، schema (Liquibase) داخل jar نیست</td>
+<td>کپی <code>~/traccar/schema</code> به <code>/opt/traccar/schema</code>؛ اسکریپت deploy هم آن را به‌روز نگه می‌دارد (بخش ۵ و ۷)</td>
+</tr>
+<tr>
+<td><code>Warning: unit file changed on disk</code></td>
+<td>فایل سرویس پس از load تغییر کرده</td>
+<td><code>sudo systemctl daemon-reload</code> — بی‌خطر (بخش ۶)</td>
+</tr>
+<tr>
+<td><code>git pull --ff-only</code> رد شد</td>
+<td>کامیت محلی روی سرور</td>
+<td>سرور فقط pull بگیرد؛ تغییرات از ماشین توسعه push شود (بخش ۷)</td>
+</tr>
+<tr>
+<td>خطای 404 هنگام <code>submodule update</code></td>
+<td>آدرس نسبی submodule به فورک وجود ندارد</td>
+<td><code>git config submodule.traccar-web.url https://github.com/traccar/traccar-web.git</code> (بخش ۳)</td>
+</tr>
+<tr>
+<td>certbot: <code>Timeout during connect (likely firewall problem)</code></td>
+<td>پورت 80 از اینترنت بسته است — معمولاً ufw بدون قانون 80/443؛ یا CGNAT مخابرات؛ یا فیلتر پورت 80 توسط ISP</td>
+<td>ترتیب بررسی: ufw ← nginx ← شمارنده NAT میکروتیک ← <code>/ip address print</code> برای CGNAT ← Plan B: احراز DNS-01 (بخش ۱۲)</td>
+</tr>
+<tr>
+<td>قطع‌ووصل شدن نقشه زنده رابط وب</td>
+<td>هدرهای WebSocket در proxy تنظیم نشده</td>
+<td>بلوک <code>map $http_upgrade</code> + هدرهای Upgrade/Connection در Nginx (بخش ۱۲)</td>
+</tr>
+<tr>
+<td>پیست heredoc ناقص و ترمینال گیر کرده (خطوط <code>&gt;</code>)</td>
+<td>شکستن پیست؛ EOF نرسیده</td>
+<td><code>Ctrl+C</code> لغو؛ به‌جای tee از nano و پیست مستقیم محتوا استفاده کنید (بخش ۱۲)</td>
+</tr>
+<tr>
+<td>سرویس بالا نمی‌آید / بکاپ بعد از restart سرویس را نگرفت</td>
+<td>متنوع — خطای XML کانفیگ، دسترسی پوشه، پورت اشغال</td>
+<td><code>journalctl -u traccar -e --no-pager</code> — چند خط اول خطا معمولاً کل ماجراست</td>
+</tr>
+<tr>
+<td>دانلود Gradle/npm قطع می‌شود</td>
+<td>مشکل شبکه/DNS/تحریم</td>
+<td>proxy یا mirror تنظیم کنید؛ بیلد پس از دانلود وابستگی‌ها کاملاً آفلاین انجام می‌شود</td>
+</tr>
+</table>
+<a class="top-link" href="#toc">⬆ بازگشت به فهرست</a>
+</section>
+
+<section id="appendix">
+<h2>۱۷) پیوست: مسیرها، دستورات پرکاربرد و جمع‌بندی</h2>
+
+<h3>نقشه مسیرهای مهم</h3>
+<table>
+<tr><th>مسیر</th><th>کاربرد</th></tr>
+<tr><td><code>/home/mustafa/traccar</code></td><td>سورس کلون‌شده از فورک (شامل traccar-web submodule)</td></tr>
+<tr><td><code>/opt/traccar/traccar.jar</code> + <code>lib/</code> + <code>web/</code> + <code>schema/</code></td><td>فایل‌های استقرار — توسط deploy.sh به‌روز می‌شوند</td></tr>
+<tr><td><code>/opt/traccar/traccar.xml</code></td><td>کانفیگ اصلی (دست deploy نمی‌زند)</td></tr>
+<tr><td><code>/opt/traccar/database/</code> ، <code>logs/</code> ، <code>media/</code></td><td>دیتابیس H2 / لاگ‌ها / فایل‌های رسانه‌ای</td></tr>
+<tr><td><code>/etc/systemd/system/traccar.service</code></td><td>تعریف سرویس</td></tr>
+<tr><td><code>/etc/nginx/sites-available/traccar</code></td><td>کانفیگ reverse proxy</td></tr>
+<tr><td><code>/etc/letsencrypt/</code></td><td>گواهی HTTPS</td></tr>
+<tr><td><code>/usr/local/bin/traccar-backup.sh</code> / <code>traccar-restore.sh</code></td><td>اسکریپت‌های بکاپ و بازیابی</td></tr>
+<tr><td><code>/var/backups/traccar/</code></td><td>آرشیوهای بکاپ روزانه + لاگ</td></tr>
+<tr><td><code>~/traccar-deploy.sh</code></td><td>اسکریپت آپدیت از فورک</td></tr>
+</table>
+
+<h3>دستورات پرکاربرد</h3>
+<pre><code># سرویس
+systemctl status traccar --no-pager
+sudo systemctl restart traccar
+journalctl -u traccar -f
+
+# آپدیت از فورک (چرخه اصلی)
+bash ~/traccar-deploy.sh
+
+# بکاپ دستی همین الان
+sudo systemctl start traccar-backup.service
+
+# بکاپ روزانه PostgreSQL (در صورت استفاده)
+sudo -u postgres pg_dump traccar &gt; ~/traccar-backup-$(date +%F).sql
+
+# مشاهده وضعیت تایمرها
+systemctl list-timers --no-pager | grep backup
+
+# تست پورت ردیاب از بیرون
+nc -zv keyhangps.cloud 5023</code></pre>
+
+<h3>جمع‌بندی چرخه‌های کاری</h3>
+<table>
+<tr><th>مورد</th><th>دستور / اقدام</th><th>دوره</th></tr>
+<tr><td>تغییر در فورک → آپدیت سرور</td><td><code>git push</code> ← <code>bash ~/traccar-deploy.sh</code></td><td>هر بار تغییر کد</td></tr>
+<tr><td>بکاپ کامل سرویس</td><td>خودکار با تایمر ساعت ۳ بامداد</td><td>روزانه</td></tr>
+<tr><td>انتقال بکاپ به مقصد دوم</td><td><code>rsync</code> (داخل اسکریپت یا دستی)</td><td>روزانه/هفتگی</td></tr>
+<tr><td>ایمیج کامل دیسک</td><td>Clonezilla <code>savedisk</code></td><td>ماهانه / بعد از تغییر بزرگ</td></tr>
+<tr><td>همگام‌سازی با upstream</td><td>fetch → merge → push (اختیاری — فعلاً انجام نمی‌شود)</td><td>در صورت نیاز</td></tr>
+<tr><td>آپگرید سیستم‌عامل</td><td><code>sudo apt update &amp;&amp; sudo apt upgrade</code></td><td>دوره‌ای</td></tr>
+<tr><td>تمرین بازیابی</td><td>اجرای <code>traccar-restore.sh</code> روی سیستم آزمایشی</td><td>یک‌بار + پس از هر تغییر بزرگ</td></tr>
+</table>
+
+<div class="box tip">
+<h4>✅ وضعیت نهایی این استقرار</h4>
+<p>سرور Traccar 6.17.0 از فورک شخصی بیلد و در <code>/opt/traccar</code> مستقر شده، به‌صورت سرویس systemd دائمی اجرا می‌شود، از طریق <code>https://keyhangps.cloud</code> با HTTPS روی اینترنت در دسترس است، ردیاب‌ها با دامنه و پورت‌های 5023/5055 وصل می‌شوند، بکاپ روزانه خودکار با ابزار بازیابی یک‌مرحله‌ای فعال است و چرخه «تغییر در فورک ← آپدیت سرور» با یک اسکریپت انجام می‌شود.</p>
+</div>
+<a class="top-link" href="#toc">⬆ بازگشت به فهرست</a>
+</section>
+
+</div>
+
+<footer>
+  راهنمای جامع راه‌اندازی Traccar — تهیه‌شده بر اساس فرآیند واقعی نصب و استقرار (نسخه 1.0 — آبان ۱۴۰۵ / نوامبر ۲۰۲۶)<br>
+  مقادیر اختصاصی این مستند: فورک <code>mstfa-4/traccar</code> · دامنه <code>keyhangps.cloud</code> · آی‌پی ثابت <code>2.180.25.47</code> · سرور داخلی <code>192.168.88.123</code>
+</footer>
+
+</body>
+</html>
