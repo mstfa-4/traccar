@@ -9,6 +9,7 @@ import org.traccar.api.BaseResource;
 import org.traccar.config.Config;
 import org.traccar.config.Keys;
 import org.traccar.model.User;
+import org.traccar.storage.StorageException;
 
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
@@ -56,7 +57,7 @@ public class OfflineMapResource extends BaseResource {
                 .toAbsolutePath().normalize().resolve("offline-maps");
     }
 
-    private void checkAdministrator() {
+    private void checkAdministrator() throws StorageException {
         long userId = getUserId();
         permissionsService.checkAdmin(userId);
         if (userId == 1) {
