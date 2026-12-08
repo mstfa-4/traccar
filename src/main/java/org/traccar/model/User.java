@@ -26,6 +26,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 @StorageName("tc_users")
 public class User extends ExtendedModel implements UserRestrictions, Disableable {
@@ -263,7 +264,40 @@ public class User extends ExtendedModel implements UserRestrictions, Disableable
     @JsonIgnore
     @QueryIgnore
     public boolean hasDisabledReport(String reportType) {
-        return getDisabledReports().contains(reportType);
+        if (getId() == 1 && getAdministrator()) {
+            return false;
+        }
+        if (getDisabledReports().contains(reportType)) {
+            return true;
+        }
+
+        String permissionKey = switch (reportType) {
+            case "combined" -> "reports.combined";
+            case "performance" -> "reports.performance";
+            case "events" -> "reports.events";
+            case "geofences" -> "reports.geofences";
+            case "trips" -> "reports.trips";
+            case "stops" -> "reports.stops";
+            case "summary" -> "reports.summary";
+            case "chart" -> "reports.chart";
+            case "replay" -> "replay";
+            case "route", "positions" -> "reports.positions";
+            case "logs" -> "reports.logs";
+            case "scheduled" -> "reports.scheduled";
+            case "statistics" -> "reports.statistics";
+            case "audit" -> "reports.audit";
+            default -> null;
+        };
+
+        Object uiPermissionsValue = getAttributes().get("uiPermissions");
+        if (permissionKey != null && uiPermissionsValue instanceof Map<?, ?> uiPermissions) {
+            Object pagesValue = uiPermissions.get("pages");
+            if (pagesValue instanceof Map<?, ?> pages) {
+                return Boolean.FALSE.equals(pages.get("reports"))
+                        || Boolean.FALSE.equals(pages.get(permissionKey));
+            }
+        }
+        return false;
     }
 
     private String poiLayer;
