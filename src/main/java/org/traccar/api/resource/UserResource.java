@@ -40,6 +40,7 @@ import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
+import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
@@ -49,6 +50,8 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Stream;
 
 @Path("users")
@@ -102,6 +105,12 @@ public class UserResource extends BaseObjectResource<User> {
     @PermitAll
     @POST
     public Response add(User entity) throws StorageException {
+        if (entity.getAttributes() != null && entity.getAttributes().containsKey("uiPermissions")) {
+            User actor = getUserId() > 0 ? permissionsService.getUser(getUserId()) : null;
+            if (getUserId() != 1 || actor == null || !actor.getAdministrator()) {
+                throw new SecurityException("Only the primary administrator can assign UI permissions");
+            }
+        }
         User currentUser = getUserId() > 0 ? permissionsService.getUser(getUserId()) : null;
         if (currentUser == null || !currentUser.getAdministrator()) {
             permissionsService.checkUserUpdate(getUserId(), new User(), entity);
@@ -144,6 +153,37 @@ public class UserResource extends BaseObjectResource<User> {
             actionLogger.link(request, getUserId(), User.class, getUserId(), ManagedUser.class, entity.getId());
         }
         return Response.ok(entity).build();
+    }
+
+
+    /**
+     * Per-page and per-action UI permissions may only be changed by the original
+     * administrator account (ID 1). This check also applies when another admin
+     * edits a user through the ordinary users endpoint.
+     */
+    @Path("{id}")
+    @PUT
+    @Override
+    public Response update(User entity) throws Exception {
+        User before = storage.getObject(User.class, new Request(
+                new Columns.All(), new Condition.Equals("id", entity.getId())));
+        if (before == null) {
+            throw new SecurityException("User not found");
+        }
+        if (before.getId() == 1 && before.getAdministrator() && !entity.getAdministrator()) {
+            throw new SecurityException("The primary administrator account cannot be demoted");
+        }
+        Map<String, Object> oldAttributes = before.getAttributes();
+        Map<String, Object> newAttributes = entity.getAttributes();
+        Object oldPermissions = oldAttributes != null ? oldAttributes.get("uiPermissions") : null;
+        Object newPermissions = newAttributes != null ? newAttributes.get("uiPermissions") : null;
+        if (!Objects.equals(oldPermissions, newPermissions)) {
+            User actor = permissionsService.getUser(getUserId());
+            if (getUserId() != 1 || actor == null || !actor.getAdministrator()) {
+                throw new SecurityException("Only the primary administrator can change UI permissions");
+            }
+        }
+        return super.update(entity);
     }
 
     /**
