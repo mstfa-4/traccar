@@ -83,10 +83,6 @@ public abstract class BaseObjectResource<T extends BaseModel> extends BaseResour
 
     @POST
     public Response add(T entity) throws Exception {
-        permissionsService.checkUiAction(getUserId(), baseClass, "create");
-        if (entity instanceof User after) {
-            permissionsService.checkUiPermissions(getUserId(), null, after);
-        }
         permissionsService.checkEdit(getUserId(), entity, true, false);
 
         if (entity instanceof Group group) {
@@ -110,9 +106,6 @@ public abstract class BaseObjectResource<T extends BaseModel> extends BaseResour
     @PUT
     public Response update(T entity) throws Exception {
         permissionsService.checkPermission(baseClass, getUserId(), entity.getId());
-        if (!(entity instanceof User user && user.getId() == getUserId())) {
-            permissionsService.checkUiAction(getUserId(), baseClass, "edit");
-        }
 
         boolean skipReadonly = false;
         if (entity instanceof User after) {
@@ -187,7 +180,6 @@ public abstract class BaseObjectResource<T extends BaseModel> extends BaseResour
     @DELETE
     public Response remove(@PathParam("id") long id) throws Exception {
         permissionsService.checkPermission(baseClass, getUserId(), id);
-        permissionsService.checkUiAction(getUserId(), baseClass, "delete");
         permissionsService.checkEdit(getUserId(), baseClass, false, false);
 
         storage.removeObject(baseClass, new Request(new Condition.Equals("id", id)));

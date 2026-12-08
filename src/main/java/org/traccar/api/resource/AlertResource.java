@@ -68,7 +68,6 @@ public class AlertResource extends BaseResource {
 
     @GET
     public Collection<DeviceAlert> get(@QueryParam("read") Boolean read) throws StorageException {
-        permissionsService.checkUiSection(getUserId(), Boolean.TRUE.equals(read) ? "alerts.history" : "alerts.new");
         List<Condition> conditions = new LinkedList<>();
         conditions.add(new Condition.Equals("userId", getUserId()));
         if (read != null) {
@@ -83,7 +82,6 @@ public class AlertResource extends BaseResource {
     @Path("{id}/read")
     @POST
     public Response markRead(@PathParam("id") long id) throws StorageException {
-        permissionsService.checkUiAction(getUserId(), "alerts.markRead");
         DeviceAlert alert = storage.getObject(DeviceAlert.class, new Request(
                 new Columns.All(), new Condition.Equals("id", id)));
         if (alert == null || alert.getUserId() != getUserId()) {
@@ -97,7 +95,6 @@ public class AlertResource extends BaseResource {
     @Path("readall")
     @POST
     public Response markAllRead() throws StorageException {
-        permissionsService.checkUiAction(getUserId(), "alerts.markRead");
         List<DeviceAlert> unread = storage.getObjects(DeviceAlert.class, new Request(
                 new Columns.All(),
                 new Condition.And(
