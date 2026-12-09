@@ -68,14 +68,16 @@ public class AntennaCoverageReportProvider {
         Device maximumDevice = null;
         Device minimumDevice = null;
         long maximumCount = 0;
-        long minimumCount = 0;
+        long minimumCount = Long.MAX_VALUE;
         for (Device device : allDevices) {
             long count = recordCounts.getOrDefault(device.getId(), 0L);
             if (maximumDevice == null || count > maximumCount) {
                 maximumDevice = device;
                 maximumCount = count;
             }
-            if (minimumDevice == null || count < minimumCount) {
+            // Zero-record devices must not become the minimum. The report's
+            // minimum represents the lowest positive record count in the range.
+            if (count > 0 && (minimumDevice == null || count < minimumCount)) {
                 minimumDevice = device;
                 minimumCount = count;
             }
@@ -118,7 +120,7 @@ public class AntennaCoverageReportProvider {
         result.setMaximumDeviceName(
                 maximumDevice != null && visibleDeviceIds.contains(maximumDevice.getId())
                         ? maximumDevice.getName() : null);
-        result.setMinimumRecordCount(minimumCount);
+        result.setMinimumRecordCount(minimumDevice != null ? minimumCount : null);
         result.setMinimumDeviceName(
                 minimumDevice != null && visibleDeviceIds.contains(minimumDevice.getId())
                         ? minimumDevice.getName() : null);

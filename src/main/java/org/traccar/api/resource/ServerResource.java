@@ -24,14 +24,18 @@ import org.traccar.helper.Log;
 import org.traccar.helper.LogAction;
 import org.traccar.helper.model.UserUtil;
 import org.traccar.mail.MailManager;
+import org.traccar.model.Device;
 import org.traccar.model.ObjectOperation;
+import org.traccar.model.Position;
 import org.traccar.model.Server;
 import org.traccar.model.User;
+import org.traccar.model.UserRestrictions;
 import org.traccar.session.cache.CacheManager;
 import org.traccar.sms.SmsManager;
 import org.traccar.storage.StorageException;
 import org.traccar.storage.query.Columns;
 import org.traccar.storage.query.Condition;
+import org.traccar.storage.query.Order;
 import org.traccar.storage.query.Request;
 
 import jakarta.annotation.Nullable;
@@ -58,6 +62,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.Collection;
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.TimeZone;
@@ -159,6 +164,35 @@ public class ServerResource extends BaseResource {
             throw new SecurityException("Only the primary administrator (user 1) can manage data collection");
         }
         permissionsService.checkAdmin(getUserId());
+    }
+
+    private void checkDataCollectionPageAccess() throws StorageException {
+        User user = permissionsService.getUser(getUserId());
+        if (user == null || !user.hasUiPagePermission("settings")
+                || !user.hasUiPagePermission("settings.dataCollection")) {
+            throw new SecurityException("Data collection page access is disabled for this account");
+        }
+    }
+
+    @Path("data-collection/report")
+    @GET
+    public Stream<Position> getDataCollectionReport(
+            @QueryParam("deviceId") long deviceId,
+            @QueryParam("from") Date from,
+            @QueryParam("to") Date to) throws StorageException {
+        checkDataCollectionPageAccess();
+        permissionsService.checkRestriction(getUserId(), UserRestrictions::getDisableReports);
+        if (deviceId <= 0 || from == null || to == null || to.before(from)) {
+            throw new BadRequestException("A valid device and from/to date range are required");
+        }
+        permissionsService.checkPermission(Device.class, getUserId(), deviceId);
+        int limit = config.getInteger(Keys.REPORT_MAX_POSITIONS);
+        return storage.getObjectsStream(Position.class, new Request(
+                new Columns.All(),
+                new Condition.And(
+                        new Condition.Equals("deviceId", deviceId),
+                        new Condition.Between("serverTime", from, to)),
+                new Order("serverTime", false, limit, 0)));
     }
 
     @Path("data-collection")

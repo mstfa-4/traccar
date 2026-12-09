@@ -16,7 +16,7 @@ public class AntennaCoverageReport {
     private List<AntennaCoverageReportItem> items;
     private long maximumRecordCount;
     private String maximumDeviceName;
-    private long minimumRecordCount;
+    private Long minimumRecordCount;
     private String minimumDeviceName;
 
     public List<AntennaCoverageReportItem> getItems() {
@@ -43,11 +43,11 @@ public class AntennaCoverageReport {
         this.maximumDeviceName = maximumDeviceName;
     }
 
-    public long getMinimumRecordCount() {
+    public Long getMinimumRecordCount() {
         return minimumRecordCount;
     }
 
-    public void setMinimumRecordCount(long minimumRecordCount) {
+    public void setMinimumRecordCount(Long minimumRecordCount) {
         this.minimumRecordCount = minimumRecordCount;
     }
 
