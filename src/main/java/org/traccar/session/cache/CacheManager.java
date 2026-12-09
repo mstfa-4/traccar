@@ -124,9 +124,13 @@ public class CacheManager implements BroadcastInterface {
     }
 
     public Set<User> getNotificationUsers(long notificationId, long deviceId) {
-        Set<User> deviceUsers = getDeviceObjects(deviceId, User.class);
+        // Notification assignment alone is not sufficient: the recipient must
+        // also have effective access to the device (directly or through a group).
+        Set<Long> deviceUserIds = getDeviceObjects(deviceId, User.class).stream()
+                .map(User::getId)
+                .collect(Collectors.toSet());
         return graph.getObjects(Notification.class, notificationId, User.class, Set.of(), false)
-                .filter(deviceUsers::contains)
+                .filter(user -> deviceUserIds.contains(user.getId()))
                 .collect(Collectors.toUnmodifiableSet());
     }
 

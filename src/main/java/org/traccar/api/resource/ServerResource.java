@@ -116,6 +116,34 @@ public class ServerResource extends BaseResource {
     @PUT
     public Response update(Server server) throws Exception {
         permissionsService.checkAdmin(getUserId());
+        Object faviconValue = server.getAttributes() != null ? server.getAttributes().get("ui.favicon") : null;
+        if (faviconValue instanceof String favicon && !favicon.isBlank()) {
+            if (!favicon.matches("(?iu)[\\p{L}\\p{N} _.-]+\\.(ico|png)")
+                    || !Paths.get(favicon).getFileName().toString().equals(favicon)) {
+                return Response.status(Response.Status.BAD_REQUEST).entity("Invalid favicon file name").build();
+            }
+            var root = getFileRoot().toAbsolutePath().normalize();
+            var faviconPath = root.resolve(favicon).normalize();
+            if (!faviconPath.startsWith(root) || !Files.isRegularFile(faviconPath)) {
+                return Response.status(Response.Status.BAD_REQUEST).entity("Favicon file does not exist").build();
+            }
+            byte[] signature = new byte[8];
+            try (var input = Files.newInputStream(faviconPath)) {
+                int length = input.read(signature);
+                boolean png = length == 8
+                        && (signature[0] & 0xff) == 0x89 && signature[1] == 0x50
+                        && signature[2] == 0x4e && signature[3] == 0x47
+                        && signature[4] == 0x0d && signature[5] == 0x0a
+                        && signature[6] == 0x1a && signature[7] == 0x0a;
+                int icoImageCount = length >= 6
+                        ? (signature[4] & 0xff) | ((signature[5] & 0xff) << 8) : 0;
+                boolean ico = length >= 6 && signature[0] == 0 && signature[1] == 0
+                        && signature[2] == 1 && signature[3] == 0 && icoImageCount > 0;
+                if (!png && !ico) {
+                    return Response.status(Response.Status.BAD_REQUEST).entity("Invalid favicon image").build();
+                }
+            }
+        }
         storage.updateObject(server, new Request(
                 new Columns.Exclude("id"),
                 new Condition.Equals("id", server.getId())));

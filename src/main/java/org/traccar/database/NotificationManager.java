@@ -30,6 +30,7 @@ import org.traccar.model.Event;
 import org.traccar.model.Geofence;
 import org.traccar.model.Maintenance;
 import org.traccar.model.Position;
+import org.traccar.model.User;
 import org.traccar.notification.NotificatorManager;
 import org.traccar.session.cache.CacheManager;
 import org.traccar.storage.Storage;
@@ -45,6 +46,7 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 @Singleton
 public class NotificationManager {
@@ -135,8 +137,18 @@ public class NotificationManager {
                 position.setAddress(geocoder.getAddress(position.getLatitude(), position.getLongitude(), null));
             }
 
+            Set<Long> authorizedDeviceUserIds = cacheManager.getDeviceObjects(event.getDeviceId(), User.class).stream()
+                    .map(User::getId)
+                    .collect(Collectors.toSet());
             notifications.forEach(notification -> {
                 cacheManager.getNotificationUsers(notification.getId(), event.getDeviceId()).forEach(user -> {
+                    // Defense in depth: never deliver to a notification subscriber
+                    // who does not currently have access to the event's device.
+                    if (!authorizedDeviceUserIds.contains(user.getId())) {
+                        LOGGER.warn("Skipping notification for user {} without access to device {}",
+                                user.getId(), event.getDeviceId());
+                        return;
+                    }
                     if (blockedUsers.contains(user.getId()) || user.getDisabled()) {
                         LOGGER.info("User {} notification blocked", user.getId());
                         return;

@@ -20,15 +20,21 @@ import org.traccar.session.ConnectionKey;
 
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
+import java.util.Date;
 
 public class LogRecord {
 
     private final InetSocketAddress localAddress;
     private final InetSocketAddress remoteAddress;
+    private final Date time = new Date();
 
     public LogRecord(SocketAddress localAddress, SocketAddress remoteAddress) {
         this.localAddress = (InetSocketAddress) localAddress;
         this.remoteAddress = (InetSocketAddress) remoteAddress;
+    }
+
+    public Date getTime() {
+        return time;
     }
 
     @JsonIgnore

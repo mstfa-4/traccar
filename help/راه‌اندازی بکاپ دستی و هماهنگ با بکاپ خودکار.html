@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>راه‌اندازی بکاپ دستی و هماهنگ با بکاپ خودکار</title>
+  <style>
+    body {
+      font-family: Tahoma, Arial, sans-serif;
+      line-height: 1.9;
+      margin: 2rem auto;
+      max-width: 900px;
+      padding: 0 1rem;
+    }
+    h1, h2 {
+      line-height: 1.5;
+    }
+    pre {
+      direction: ltr;
+      text-align: left;
+      background: #f5f5f5;
+      border: 1px solid #ddd;
+      border-radius: 6px;
+      padding: 1rem;
+      overflow-x: auto;
+    }
+    code {
+      direction: ltr;
+      unicode-bidi: embed;
+      background: #f0f0f0;
+      padding: 0.1rem 0.3rem;
+      border-radius: 4px;
+    }
+    pre code {
+      background: transparent;
+      padding: 0;
+    }
+    ul {
+      padding-right: 1.5rem;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>راه‌اندازی بکاپ دستی و هماهنگ با بکاپ خودکار</h1>
+
+  <p>
+    API بکاپ دستی و اجرای خودکار باید هر دو از یک فایل استفاده کنند. نسخه هماهنگ‌شده اسکریپت در مسیر
+    <code>tools/traccar-backup.sh</code> قرار دارد و مسیر پیش‌فرضی که API اجرا می‌کند
+    <code>/usr/local/bin/traccar-backup.sh</code> است.
+  </p>
+
+  <h2>نصب اسکریپت روی سرور</h2>
+
+  <pre><code class="language-bash">sudo install -o root -g root -m 0755 tools/traccar-backup.sh /usr/local/bin/traccar-backup.sh</code></pre>
+
+  <p>کاربر سرویس را بررسی کنید:</p>
+
+  <pre><code class="language-bash">systemctl show traccar -p User --value</code></pre>
+
+  <p>
+    اگر سرویس با کاربری مانند <code>traccar</code> اجرا می‌شود، اجازه اجرای فقط همین اسکریپت را به‌صورت root بدهید:
+  </p>
+
+  <pre><code class="language-bash">sudo visudo -f /etc/sudoers.d/traccar-backup</code></pre>
+
+  <p>محتوای فایل (نام کاربر را با خروجی دستور بالا جایگزین کنید):</p>
+
+  <pre><code class="language-text">traccar ALL=(root) NOPASSWD: /usr/local/bin/traccar-backup.sh</code></pre>
+
+  <p>سپس:</p>
+
+  <pre><code class="language-bash">sudo chmod 0440 /etc/sudoers.d/traccar-backup
+sudo visudo -cf /etc/sudoers.d/traccar-backup</code></pre>
+
+  <p>
+    اگر سرویس Traccar با کاربر <code>root</code> اجرا می‌شود، این مجوز sudoers لازم نیست.
+  </p>
+
+  <h2>مسیرهای پیش‌فرض</h2>
+
+  <ul>
+    <li>پوشه فایل‌های بکاپ: <code>/var/backups/traccar</code></li>
+    <li>فایل لاگ اسکریپت: <code>/var/backups/traccar/backup.log</code></li>
+    <li>فایل وضعیت زنده: <code>/var/backups/traccar/backup-progress.txt</code></li>
+    <li>اسکریپت اجرا: <code>/usr/local/bin/traccar-backup.sh</code></li>
+  </ul>
+
+  <p>
+    در صورت نیاز مسیرها را در <code>traccar.xml</code> با کلیدهای <code>backup.path</code> و
+    <code>backup.script</code> مشخص کنید. API مسیرهای تنظیم‌شده را به‌صورت آرگومان به اسکریپت می‌دهد تا حتی در اجرای
+    <code>sudo</code> نیز حفظ شوند. برای اجرای خودکار از cron یا systemd، در صورت استفاده از مسیر سفارشی، متغیر
+    <code>BACKUP_DIR</code> را برابر همان مسیر تنظیم کنید.
+  </p>
+
+  <h2>API</h2>
+
+  <ul>
+    <li><code>POST /api/backups/run</code> — آغاز بکاپ دستی؛ فقط مدیر مجاز است.</li>
+    <li><code>GET /api/backups/progress</code> — دریافت مرحله، درصد و پیام فعلی.</li>
+    <li><code>GET /api/backups</code> — فهرست آرشیوها.</li>
+  </ul>
+
+  <p>
+    اسکریپت از قفل <code>flock</code> استفاده می‌کند تا اجرای هم‌زمان بکاپ دستی و زمان‌بندی‌شده باعث نوشتن هم‌زمان آرشیو نشود.
+    محتوای آرشیو هر دو حالت یکسان است.
+  </p>
+
+</body>
+</html>
