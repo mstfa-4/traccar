@@ -81,6 +81,9 @@ public class AntennaCoverageReportProvider {
             }
         }
 
+        // Capture the global baseline in an effectively-final local for the lambda below.
+        final long coverageBaseline = maximumCount;
+
         List<Long> selectedDeviceIds = deviceIds != null ? List.copyOf(deviceIds) : List.of();
         List<Long> selectedGroupIds = groupIds != null ? List.copyOf(groupIds) : List.of();
         Collection<Device> visibleDevices = DeviceUtil.getAccessibleDevices(
@@ -105,7 +108,7 @@ public class AntennaCoverageReportProvider {
                     item.setFrom(from);
                     item.setTo(to);
                     item.setRecordCount(count);
-                    item.setCoveragePercent(maximumCount > 0 ? count * 100.0 / maximumCount : 0.0);
+                    item.setCoveragePercent(coverageBaseline > 0 ? count * 100.0 / coverageBaseline : 0.0);
                     items.add(item);
                 });
 
