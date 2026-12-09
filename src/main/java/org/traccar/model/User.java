@@ -274,6 +274,7 @@ public class User extends ExtendedModel implements UserRestrictions, Disableable
         String permissionKey = switch (reportType) {
             case "combined" -> "reports.combined";
             case "performance" -> "reports.performance";
+            case "antennaCoverage" -> "reports.antennaCoverage";
             case "events" -> "reports.events";
             case "geofences" -> "reports.geofences";
             case "trips" -> "reports.trips";

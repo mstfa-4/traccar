@@ -48,6 +48,7 @@ public class ScheduleManager implements LifecycleObject {
                 TaskExpirations.class,
                 TaskDeleteTemporary.class,
                 TaskReports.class,
+                TaskDataCollection.class,
                 TaskDeviceInactivityCheck.class,
                 TaskDeviceAlertCheck.class,
                 TaskSessionTimeout.class,

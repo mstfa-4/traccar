@@ -38,6 +38,7 @@ import jakarta.annotation.Nullable;
 import jakarta.annotation.security.PermitAll;
 import jakarta.inject.Inject;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
@@ -58,6 +59,7 @@ import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.TimeZone;
 import java.util.stream.Stream;
 
@@ -150,6 +152,53 @@ public class ServerResource extends BaseResource {
         cacheManager.invalidateObject(true, Server.class, server.getId(), ObjectOperation.UPDATE);
         actionLogger.edit(request, getUserId(), server);
         return Response.ok(server).build();
+    }
+
+    private void checkPrimaryAdministrator() throws StorageException {
+        if (getUserId() != 1) {
+            throw new SecurityException("Only the primary administrator (user 1) can manage data collection");
+        }
+        permissionsService.checkAdmin(getUserId());
+    }
+
+    @Path("data-collection")
+    @GET
+    public Map<String, Object> getDataCollectionSettings() throws StorageException {
+        checkPrimaryAdministrator();
+        Server server = storage.getObject(Server.class, new Request(new Columns.All()));
+        if (server == null) {
+            throw new BadRequestException("Server settings are not initialized");
+        }
+        return Map.of(
+                "enabled", server.getBoolean("dataCollection.enabled"),
+                "intervalMinutes", server.getInteger("dataCollection.intervalMinutes", 5));
+    }
+
+    @Path("data-collection")
+    @PUT
+    public Map<String, Object> updateDataCollectionSettings(Map<String, Object> settings) throws Exception {
+        checkPrimaryAdministrator();
+        Object enabledValue = settings != null ? settings.get("enabled") : null;
+        Object intervalValue = settings != null ? settings.get("intervalMinutes") : null;
+        if (!(enabledValue instanceof Boolean enabled) || !(intervalValue instanceof Number intervalNumber)) {
+            throw new BadRequestException("Both enabled and intervalMinutes are required");
+        }
+        int intervalMinutes = intervalNumber.intValue();
+        if (intervalMinutes < 1 || intervalMinutes > 1440 || intervalNumber.doubleValue() != intervalMinutes) {
+            throw new BadRequestException("intervalMinutes must be an integer between 1 and 1440");
+        }
+
+        Server server = storage.getObject(Server.class, new Request(new Columns.All()));
+        if (server == null) {
+            throw new BadRequestException("Server settings are not initialized");
+        }
+        server.set("dataCollection.enabled", enabled);
+        server.set("dataCollection.intervalMinutes", intervalMinutes);
+        storage.updateObject(server, new Request(
+                new Columns.Include("attributes"), new Condition.Equals("id", server.getId())));
+        cacheManager.invalidateObject(true, Server.class, server.getId(), ObjectOperation.UPDATE);
+        actionLogger.edit(request, getUserId(), server);
+        return Map.of("enabled", enabled, "intervalMinutes", intervalMinutes);
     }
 
     @Path("geocode")

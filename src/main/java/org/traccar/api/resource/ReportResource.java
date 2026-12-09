@@ -22,6 +22,7 @@ import org.traccar.model.Event;
 import org.traccar.model.Position;
 import org.traccar.model.Report;
 import org.traccar.model.UserRestrictions;
+import org.traccar.reports.AntennaCoverageReportProvider;
 import org.traccar.reports.CombinedReportProvider;
 import org.traccar.reports.DevicesReportProvider;
 import org.traccar.reports.EventsReportProvider;
@@ -33,6 +34,7 @@ import org.traccar.reports.SummaryReportProvider;
 import org.traccar.reports.TripsReportProvider;
 import org.traccar.reports.common.ReportExecutor;
 import org.traccar.reports.common.ReportMailer;
+import org.traccar.reports.model.AntennaCoverageReport;
 import org.traccar.reports.model.CombinedReportItem;
 import org.traccar.reports.model.GeofenceReportItem;
 import org.traccar.reports.model.PerformanceReportItem;
@@ -84,6 +86,9 @@ public class ReportResource extends SimpleObjectResource<Report> {
             "summary", "summary",
             "trips", "trips",
             "stops", "stops");
+
+    @Inject
+    private AntennaCoverageReportProvider antennaCoverageReportProvider;
 
     @Inject
     private CombinedReportProvider combinedReportProvider;
@@ -194,6 +199,22 @@ public class ReportResource extends SimpleObjectResource<Report> {
             return Response.ok(stream)
                     .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=report.xlsx").build();
         }
+    }
+
+    @Path("antenna-coverage")
+    @GET
+    public AntennaCoverageReport getAntennaCoverage(
+            @QueryParam("deviceId") List<Long> deviceIds,
+            @QueryParam("groupId") List<Long> groupIds,
+            @QueryParam("from") Date from,
+            @QueryParam("to") Date to) throws StorageException {
+        permissionsService.checkRestriction(getUserId(), UserRestrictions::getDisableReports);
+        checkReportRestriction("antennaCoverage");
+        if (from == null || to == null || to.before(from)) {
+            throw new jakarta.ws.rs.BadRequestException("A valid from and to date range is required");
+        }
+        actionLogger.report(request, getUserId(), false, "antennaCoverage", from, to, deviceIds, groupIds);
+        return antennaCoverageReportProvider.getObjects(getUserId(), deviceIds, groupIds, from, to);
     }
 
     @Path("combined")
