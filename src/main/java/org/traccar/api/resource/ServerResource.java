@@ -33,6 +33,7 @@ import org.traccar.model.DataCollectionRequest;
 import org.traccar.model.Device;
 import org.traccar.model.ObjectOperation;
 import org.traccar.model.Position;
+import org.traccar.model.ProtocolSettings;
 import org.traccar.model.Server;
 import org.traccar.model.User;
 import org.traccar.model.UserRestrictions;
@@ -68,11 +69,15 @@ import java.io.IOException;
 import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TimeZone;
 import java.util.stream.Stream;
 
@@ -352,6 +357,36 @@ public class ServerResource extends BaseResource {
         return ratio < 0 ? -1 : Math.round(ratio * 10000.0) / 100.0;
     }
 
+    private static final String DATA_COLLECTION_PROTOCOLS_ATTRIBUTE = "dataCollection.protocols";
+
+    private List<String> getAvailableDataCollectionProtocols() throws StorageException {
+        return storage.getObjects(ProtocolSettings.class, new Request(
+                new Columns.Include("protocol"), new Order("protocol")))
+                .stream()
+                .map(ProtocolSettings::getProtocol)
+                .filter(protocol -> protocol != null && !protocol.isBlank())
+                .toList();
+    }
+
+    private List<String> getSelectedDataCollectionProtocols(Server server) throws StorageException {
+        List<String> availableProtocols = getAvailableDataCollectionProtocols();
+        Object value = server.getAttributes().get(DATA_COLLECTION_PROTOCOLS_ATTRIBUTE);
+        if (value instanceof Collection<?> configuredProtocols) {
+            Set<String> available = new HashSet<>(availableProtocols);
+            return configuredProtocols.stream()
+                    .filter(String.class::isInstance)
+                    .map(String.class::cast)
+                    .filter(available::contains)
+                    .distinct()
+                    .toList();
+        }
+        if (server.getAttributes().containsKey(DATA_COLLECTION_PROTOCOLS_ATTRIBUTE)) {
+            return List.of();
+        }
+        // Preserve the previous behavior for installations that have not saved a protocol selection yet.
+        return availableProtocols;
+    }
+
     @Path("data-collection")
     @GET
     public Map<String, Object> getDataCollectionSettings() throws StorageException {
@@ -362,7 +397,8 @@ public class ServerResource extends BaseResource {
         }
         return Map.of(
                 "enabled", server.getBoolean("dataCollection.enabled"),
-                "intervalMinutes", server.getInteger("dataCollection.intervalMinutes", 5));
+                "intervalMinutes", server.getInteger("dataCollection.intervalMinutes", 5),
+                "protocols", getSelectedDataCollectionProtocols(server));
     }
 
     @Path("data-collection")
@@ -383,13 +419,36 @@ public class ServerResource extends BaseResource {
         if (server == null) {
             throw new BadRequestException("Server settings are not initialized");
         }
+
+        List<String> selectedProtocols;
+        if (settings != null && settings.containsKey("protocols")) {
+            Object protocolsValue = settings.get("protocols");
+            if (!(protocolsValue instanceof Collection<?> requestedProtocols)) {
+                throw new BadRequestException("protocols must be an array of protocol names");
+            }
+            Set<String> availableProtocols = new HashSet<>(getAvailableDataCollectionProtocols());
+            Set<String> uniqueProtocols = new LinkedHashSet<>();
+            for (Object requestedProtocol : requestedProtocols) {
+                if (!(requestedProtocol instanceof String protocolName)
+                        || !availableProtocols.contains(protocolName)) {
+                    throw new BadRequestException("Unknown data collection protocol: " + requestedProtocol);
+                }
+                uniqueProtocols.add(protocolName);
+            }
+            selectedProtocols = new ArrayList<>(uniqueProtocols);
+        } else {
+            // Older clients may omit the new field; retain the currently configured selection.
+            selectedProtocols = getSelectedDataCollectionProtocols(server);
+        }
+
         server.set("dataCollection.enabled", enabled);
         server.set("dataCollection.intervalMinutes", intervalMinutes);
+        server.getAttributes().put(DATA_COLLECTION_PROTOCOLS_ATTRIBUTE, selectedProtocols);
         storage.updateObject(server, new Request(
                 new Columns.Include("attributes"), new Condition.Equals("id", server.getId())));
         cacheManager.invalidateObject(true, Server.class, server.getId(), ObjectOperation.UPDATE);
         actionLogger.edit(request, getUserId(), server);
-        return Map.of("enabled", enabled, "intervalMinutes", intervalMinutes);
+        return Map.of("enabled", enabled, "intervalMinutes", intervalMinutes, "protocols", selectedProtocols);
     }
 
     @Path("geocode")

@@ -28,6 +28,7 @@ import org.traccar.model.Device;
 import org.traccar.model.Event;
 import org.traccar.model.ObjectOperation;
 import org.traccar.model.Position;
+import org.traccar.model.Server;
 import org.traccar.model.QueuedCommand;
 import org.traccar.session.ConnectionManager;
 import org.traccar.session.DeviceSession;
@@ -146,6 +147,32 @@ public class CommandsManager implements BroadcastInterface {
         return readQueuedCommands(deviceId, Integer.MAX_VALUE);
     }
 
+    private boolean isAutomaticDataCollectionRequestSelected(Command command) throws StorageException {
+        long requestId = command.getLong(DataCollectionRequest.REQUEST_ID_ATTRIBUTE);
+        if (requestId == 0) {
+            return true;
+        }
+
+        Server server = storage.getObject(Server.class, new Request(new Columns.All()));
+        if (server == null || !server.getAttributes().containsKey("dataCollection.protocols")) {
+            return true;
+        }
+        Object selectedProtocols = server.getAttributes().get("dataCollection.protocols");
+        if (!(selectedProtocols instanceof Collection<?> protocols)) {
+            return false;
+        }
+
+        Position latestPosition = storage.getObject(Position.class, new Request(
+                new Columns.Include("protocol"),
+                new Condition.Equals("deviceId", command.getDeviceId()),
+                new Order("fixTime", true, 1)));
+        if (latestPosition == null || !protocols.contains(latestPosition.getProtocol())) {
+            return false;
+        }
+        BaseProtocol protocol = serverManager.getProtocol(latestPosition.getProtocol());
+        return protocol != null && protocol.getSupportedDataCommands().contains(Command.TYPE_POSITION_SINGLE);
+    }
+
     public Collection<Command> readQueuedCommands(long deviceId, int count) {
         try {
             var commands = storage.getObjects(QueuedCommand.class, new Request(
@@ -153,21 +180,28 @@ public class CommandsManager implements BroadcastInterface {
                     new Condition.Equals("deviceId", deviceId),
                     new Order("id", false, count)));
             Map<Event, Position> events = new HashMap<>();
-            for (var command : commands) {
-                storage.removeObject(QueuedCommand.class, new Request(
-                        new Condition.Equals("id", command.getId())));
-
-                Event event = new Event(Event.TYPE_QUEUED_COMMAND_SENT, command.getDeviceId());
-                event.set("id", command.getId());
-                events.put(event, null);
-            }
-            notificationManager.updateEvents(events);
             List<Command> result = new ArrayList<>();
             for (QueuedCommand queuedCommand : commands) {
+                storage.removeObject(QueuedCommand.class, new Request(
+                        new Condition.Equals("id", queuedCommand.getId())));
+
                 Command command = queuedCommand.toCommand();
+                if (!isAutomaticDataCollectionRequestSelected(command)) {
+                    long requestId = command.getLong(DataCollectionRequest.REQUEST_ID_ATTRIBUTE);
+                    if (requestId != 0) {
+                        storage.removeObject(DataCollectionRequest.class, new Request(
+                                new Condition.Equals("id", requestId)));
+                    }
+                    continue;
+                }
+
+                Event event = new Event(Event.TYPE_QUEUED_COMMAND_SENT, command.getDeviceId());
+                event.set("id", queuedCommand.getId());
+                events.put(event, null);
                 markDataCollectionRequestSent(command);
                 result.add(command);
             }
+            notificationManager.updateEvents(events);
             return result;
         } catch (StorageException e) {
             throw new RuntimeException(e);

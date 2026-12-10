@@ -20,6 +20,7 @@ import org.traccar.model.Command;
 import org.traccar.model.DataCollectionRequest;
 import org.traccar.model.Device;
 import org.traccar.model.Position;
+import org.traccar.model.ProtocolSettings;
 import org.traccar.model.QueuedCommand;
 import org.traccar.model.Server;
 import org.traccar.storage.Storage;
@@ -29,7 +30,10 @@ import org.traccar.storage.query.Order;
 import org.traccar.storage.query.Request;
 
 import jakarta.inject.Inject;
+import java.util.Collection;
 import java.util.Date;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
@@ -38,6 +42,7 @@ public class TaskDataCollection extends SingleScheduleTask {
     private static final Logger LOGGER = LoggerFactory.getLogger(TaskDataCollection.class);
     private static final long CHECK_PERIOD_MINUTES = 1;
     private static final int DEFAULT_INTERVAL_MINUTES = 5;
+    private static final String SELECTED_PROTOCOLS_ATTRIBUTE = "dataCollection.protocols";
 
     private final Storage storage;
     private final CommandsManager commandsManager;
@@ -85,55 +90,98 @@ public class TaskDataCollection extends SingleScheduleTask {
             }
             lastExecutionTime = now;
 
+            Set<String> selectedProtocols = getSelectedProtocols(server);
+            if (selectedProtocols.isEmpty()) {
+                LOGGER.info("Automatic data collection is enabled, but no protocols are selected");
+                return;
+            }
+
             int requested = 0;
+            int filtered = 0;
             int skipped = 0;
             for (Device device : storage.getObjects(Device.class, new Request(new Columns.All()))) {
                 try {
-                    if (requestPosition(device)) {
-                        requested++;
-                    } else {
-                        skipped++;
+                    RequestResult result = requestPosition(device, selectedProtocols);
+                    switch (result) {
+                        case REQUESTED -> requested++;
+                        case FILTERED -> filtered++;
+                        case SKIPPED -> skipped++;
                     }
                 } catch (Exception e) {
                     skipped++;
                     LOGGER.warn("Automatic position request failed for device {}", device.getId(), e);
                 }
             }
-            LOGGER.info("Automatic data collection cycle completed: {} request(s), {} skipped device(s)",
-                    requested, skipped);
+            LOGGER.info("Automatic data collection cycle completed: {} request(s), {} device(s) excluded by protocol selection, "
+                            + "{} skipped device(s)", requested, filtered, skipped);
             if (requested == 0 && skipped > 0) {
                 LOGGER.warn("No automatic position requests were created in this cycle. Check the per-device skip messages; "
-                        + "the protocol or command sender must support the positionSingle command.");
+                        + "the selected protocol must be active and support the positionSingle command.");
             }
         } catch (Exception e) {
             LOGGER.warn("Automatic data collection task failed", e);
         }
     }
 
-    private boolean requestPosition(Device device) throws Exception {
+    private Set<String> getSelectedProtocols(Server server) throws Exception {
+        Object configuredProtocols = server.getAttributes().get(SELECTED_PROTOCOLS_ATTRIBUTE);
+        if (configuredProtocols instanceof Collection<?> collection) {
+            Set<String> selected = new HashSet<>();
+            for (Object protocol : collection) {
+                if (protocol instanceof String name && !name.isBlank()) {
+                    selected.add(name);
+                }
+            }
+            return selected;
+        }
+        if (server.getAttributes().containsKey(SELECTED_PROTOCOLS_ATTRIBUTE)) {
+            return Set.of();
+        }
+
+        // Existing installations without this setting keep the former all-protocol behavior.
+        Set<String> allProtocols = new HashSet<>();
+        for (ProtocolSettings setting : storage.getObjects(
+                ProtocolSettings.class, new Request(new Columns.Include("protocol")))) {
+            allProtocols.add(setting.getProtocol());
+        }
+        return allProtocols;
+    }
+
+    private enum RequestResult {
+        REQUESTED,
+        FILTERED,
+        SKIPPED,
+    }
+
+    private RequestResult requestPosition(Device device, Set<String> selectedProtocols) throws Exception {
+        Position latestPosition = storage.getObject(Position.class, new Request(
+                new Columns.Include("protocol"),
+                new Condition.Equals("deviceId", device.getId()),
+                new Order("fixTime", true, 1)));
+        if (latestPosition == null || latestPosition.getProtocol() == null) {
+            LOGGER.debug("Automatic position request skipped for device {}: protocol is not known yet", device.getId());
+            return RequestResult.SKIPPED;
+        }
+
+        String protocolName = latestPosition.getProtocol();
+        if (!selectedProtocols.contains(protocolName)) {
+            return RequestResult.FILTERED;
+        }
+
         CommandSender sender = commandSenderManager.getSender(device);
         if (sender != null) {
             if (!sender.getSupportedCommands().contains(Command.TYPE_POSITION_SINGLE)) {
                 LOGGER.info("Automatic position request skipped for device {}: command {} is not supported by its command sender",
                         device.getId(), Command.TYPE_POSITION_SINGLE);
-                return false;
+                return RequestResult.SKIPPED;
             }
         } else {
-            Position latestPosition = storage.getObject(Position.class, new Request(
-                    new Columns.Include("protocol"),
-                    new Condition.Equals("deviceId", device.getId()),
-                    new Order("fixTime", true, 1)));
-            // A device without any saved position can still receive the request:
-            // if it is offline, CommandsManager queues it until the first reconnect.
-            // Once a protocol is known, avoid queuing a command that protocol cannot handle.
-            if (latestPosition != null) {
-                BaseProtocol protocol = serverManager.getProtocol(latestPosition.getProtocol());
-                if (protocol == null
-                        || !protocol.getSupportedDataCommands().contains(Command.TYPE_POSITION_SINGLE)) {
-                    LOGGER.info("Automatic position request skipped for device {}: protocol {} does not support command {}",
-                            device.getId(), latestPosition.getProtocol(), Command.TYPE_POSITION_SINGLE);
-                    return false;
-                }
+            BaseProtocol protocol = serverManager.getProtocol(protocolName);
+            if (protocol == null
+                    || !protocol.getSupportedDataCommands().contains(Command.TYPE_POSITION_SINGLE)) {
+                LOGGER.info("Automatic position request skipped for device {}: selected protocol {} is inactive or does not support command {}",
+                        device.getId(), protocolName, Command.TYPE_POSITION_SINGLE);
+                return RequestResult.SKIPPED;
             }
         }
 
@@ -147,7 +195,7 @@ public class TaskDataCollection extends SingleScheduleTask {
         if (queuedCommand != null) {
             LOGGER.debug("Automatic position request skipped for device {}: a position request is already queued",
                     device.getId());
-            return false;
+            return RequestResult.SKIPPED;
         }
 
         DataCollectionRequest collectionRequest = new DataCollectionRequest();
@@ -161,10 +209,11 @@ public class TaskDataCollection extends SingleScheduleTask {
         command.setTextChannel(false);
         command.set(DataCollectionRequest.REQUEST_ID_ATTRIBUTE, requestId);
         try {
+            // CommandsManager routes this typed command through the selected protocol's encoder,
+            // which builds the protocol-specific wire message for the tracker.
             commandsManager.sendCommand(command);
-            return true;
+            return RequestResult.REQUESTED;
         } catch (Exception error) {
-            // Failed sends and unsupported devices must not appear in the report.
             storage.removeObject(DataCollectionRequest.class, new Request(new Condition.Equals("id", requestId)));
             throw error;
         }
