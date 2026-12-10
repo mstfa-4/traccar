@@ -90,9 +90,11 @@ public class PositionBatchWriter {
                     new Columns.All(),
                     new Condition.And(
                             new Condition.Equals("deviceId", position.getDeviceId()),
-                            new Condition.Equals("sent", true),
-                            new Condition.Equals("responded", false),
-                            new Condition.Compare("sentAt", "<=", serverTime)),
+                            new Condition.And(
+                                    new Condition.Equals("sent", true),
+                                    new Condition.And(
+                                            new Condition.Equals("responded", false),
+                                            new Condition.Compare("sentAt", "<=", serverTime)))),
                     new Order("sentAt", false, 1)));
             if (pendingRequest != null) {
                 pendingRequest.setResponded(true);

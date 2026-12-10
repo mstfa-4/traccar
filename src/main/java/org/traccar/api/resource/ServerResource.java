@@ -194,8 +194,9 @@ public class ServerResource extends BaseResource {
                 new Columns.All(),
                 new Condition.And(
                         new Condition.Equals("deviceId", deviceId),
-                        new Condition.Equals("sent", true),
-                        new Condition.Between("sentAt", from, to)),
+                        new Condition.And(
+                                new Condition.Equals("sent", true),
+                                new Condition.Between("sentAt", from, to))),
                 new Order("sentAt", true, limit, 0)));
 
         List<Map<String, Object>> result = new java.util.ArrayList<>();
