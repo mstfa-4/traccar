@@ -20,9 +20,12 @@ import org.traccar.model.BaseModel;
 import org.traccar.model.Calendar;
 import org.traccar.model.Command;
 import org.traccar.model.Device;
+import org.traccar.model.Driver;
+import org.traccar.model.Geofence;
 import org.traccar.model.Group;
 import org.traccar.model.GroupedModel;
 import org.traccar.model.LinkedDevice;
+import org.traccar.model.Maintenance;
 import org.traccar.model.ManagedUser;
 import org.traccar.model.Notification;
 import org.traccar.model.Schedulable;
@@ -113,25 +116,84 @@ public class PermissionsService {
     public void checkEdit(
             long userId, Class<?> clazz, boolean addition, boolean skipReadonly)
             throws StorageException, SecurityException {
-        if (!getUser(userId).getAdministrator()) {
-            boolean denied = false;
-            if (!skipReadonly && (getServer().getReadonly() || getUser(userId).getReadonly())) {
-                denied = true;
-            } else if (clazz.equals(Device.class)) {
-                denied = getServer().getDeviceReadonly() || getUser(userId).getDeviceReadonly()
-                        || addition && getUser(userId).getDeviceLimit() == 0;
-                if (!denied && addition && getUser(userId).getDeviceLimit() > 0) {
-                    int deviceCount = storage.getObjects(Device.class, new Request(
-                            new Columns.Include("id"),
-                            new Condition.Permission(User.class, userId, Device.class))).size();
-                    denied = deviceCount >= getUser(userId).getDeviceLimit();
-                }
-            } else if (clazz.equals(Command.class)) {
-                denied = getServer().getLimitCommands() || getUser(userId).getLimitCommands();
+        String actionPermission = getUiActionPermission(clazz, addition, false);
+        checkWrite(userId, clazz, addition, skipReadonly, actionPermission);
+    }
+
+    public void checkDelete(long userId, Class<?> clazz) throws StorageException, SecurityException {
+        String actionPermission = getUiActionPermission(clazz, false, true);
+        checkWrite(userId, clazz, false, false, actionPermission);
+    }
+
+    public void checkUiActionPermission(long userId, String actionPermission)
+            throws StorageException, SecurityException {
+        User user = getUser(userId);
+        if (!user.getAdministrator() && !user.hasUiActionPermission(actionPermission)) {
+            throw new SecurityException("UI action access is disabled: " + actionPermission);
+        }
+    }
+
+    private String getUiActionPermission(Class<?> clazz, boolean addition, boolean deletion) {
+        String operation = deletion ? "delete" : addition ? "create" : "edit";
+        if (clazz.equals(Device.class)) {
+            return "device." + operation;
+        } else if (clazz.equals(Group.class)) {
+            return "groups." + operation;
+        } else if (clazz.equals(Driver.class)) {
+            return "drivers." + operation;
+        } else if (clazz.equals(Calendar.class)) {
+            return "calendars." + operation;
+        } else if (clazz.equals(Command.class)) {
+            return "commands." + operation;
+        } else if (clazz.equals(Notification.class)) {
+            return "notifications." + operation;
+        } else if (clazz.equals(Maintenance.class)) {
+            return "maintenance." + operation;
+        } else if (clazz.equals(Geofence.class)) {
+            return "geofences." + operation;
+        } else if (clazz.equals(User.class)) {
+            if (deletion) {
+                return "users.delete";
+            } else if (addition) {
+                return "users.create";
             }
-            if (denied) {
-                throw new SecurityException("Write access denied");
+            return "settings.userEdit";
+        }
+        return null;
+    }
+
+    private void checkWrite(
+            long userId, Class<?> clazz, boolean addition, boolean skipReadonly, String actionPermission)
+            throws StorageException, SecurityException {
+        User user = getUser(userId);
+        if (user.getAdministrator()) {
+            return;
+        }
+
+        boolean actionAllowed = actionPermission != null && user.hasUiActionPermission(actionPermission);
+        if (actionPermission != null && !actionAllowed) {
+            throw new SecurityException("UI action access is disabled: " + actionPermission);
+        }
+
+        boolean denied = false;
+        if (!skipReadonly && (getServer().getReadonly() || user.getReadonly() && !actionAllowed)) {
+            denied = true;
+        } else if (clazz.equals(Device.class)) {
+            denied = getServer().getDeviceReadonly() || user.getDeviceReadonly() && !actionAllowed
+                    || addition && user.getDeviceLimit() == 0;
+            if (!denied && addition && user.getDeviceLimit() > 0) {
+                int deviceCount = storage.getObjects(Device.class, new Request(
+                        new Columns.Include("id"),
+                        new Condition.Permission(User.class, userId, Device.class))).size();
+                denied = deviceCount >= user.getDeviceLimit();
             }
+        } else if (clazz.equals(Command.class)) {
+            // limitCommands still prevents sending commands (see CommandResource.send).
+            // An explicit commands.* permission may allow management of command templates.
+            denied = getServer().getLimitCommands() || user.getLimitCommands() && !actionAllowed;
+        }
+        if (denied) {
+            throw new SecurityException("Write access denied");
         }
     }
 
@@ -139,7 +201,12 @@ public class PermissionsService {
             long userId, BaseModel object, boolean addition, boolean skipReadonly)
             throws StorageException, SecurityException {
         if (!getUser(userId).getAdministrator()) {
-            checkEdit(userId, object.getClass(), addition, skipReadonly);
+            if (object instanceof User target && !addition && target.getId() == userId) {
+                checkWrite(userId, object.getClass(), addition, skipReadonly, null);
+            } else {
+                String actionPermission = getUiActionPermission(object.getClass(), addition, false);
+                checkWrite(userId, object.getClass(), addition, skipReadonly, actionPermission);
+            }
             if (object instanceof GroupedModel after) {
                 if (after.getGroupId() > 0) {
                     GroupedModel before = null;

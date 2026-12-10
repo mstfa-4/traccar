@@ -122,14 +122,14 @@ public class CommandResource extends ExtendedObjectResource<Command> {
     @POST
     @Path("send")
     public Response send(Command entity, @QueryParam("groupId") long groupId) throws Exception {
+        // Command restrictions apply to every send, including saved command templates.
+        permissionsService.checkRestriction(getUserId(), UserRestrictions::getLimitCommands);
         if (entity.getId() > 0) {
             permissionsService.checkPermission(baseClass, getUserId(), entity.getId());
             long deviceId = entity.getDeviceId();
             entity = storage.getObject(baseClass, new Request(
                     new Columns.All(), new Condition.Equals("id", entity.getId())));
             entity.setDeviceId(deviceId);
-        } else {
-            permissionsService.checkRestriction(getUserId(), UserRestrictions::getLimitCommands);
         }
 
         if (groupId > 0) {

@@ -180,7 +180,7 @@ public abstract class BaseObjectResource<T extends BaseModel> extends BaseResour
     @DELETE
     public Response remove(@PathParam("id") long id) throws Exception {
         permissionsService.checkPermission(baseClass, getUserId(), id);
-        permissionsService.checkEdit(getUserId(), baseClass, false, false);
+        permissionsService.checkDelete(getUserId(), baseClass);
 
         storage.removeObject(baseClass, new Request(new Condition.Equals("id", id)));
         cacheManager.invalidateObject(true, baseClass, id, ObjectOperation.DELETE);

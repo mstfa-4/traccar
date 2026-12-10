@@ -279,6 +279,22 @@ public class User extends ExtendedModel implements UserRestrictions, Disableable
 
     @JsonIgnore
     @QueryIgnore
+    public boolean hasUiActionPermission(String actionKey) {
+        if (getId() == 1 && getAdministrator()) {
+            return true;
+        }
+        Object uiPermissionsValue = getAttributes().get("uiPermissions");
+        if (uiPermissionsValue instanceof Map<?, ?> uiPermissions) {
+            Object actionsValue = uiPermissions.get("actions");
+            if (actionsValue instanceof Map<?, ?> actions) {
+                return Boolean.TRUE.equals(actions.get(actionKey));
+            }
+        }
+        return false;
+    }
+
+    @JsonIgnore
+    @QueryIgnore
     public boolean hasDisabledReport(String reportType) {
         if (getId() == 1 && getAdministrator()) {
             return false;

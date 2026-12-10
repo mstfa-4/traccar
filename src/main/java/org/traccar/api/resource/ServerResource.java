@@ -15,7 +15,11 @@
  */
 package org.traccar.api.resource;
 
+import org.traccar.BaseProtocol;
+import org.traccar.ServerManager;
 import org.traccar.api.BaseResource;
+import org.traccar.command.CommandSender;
+import org.traccar.command.CommandSenderManager;
 import org.traccar.config.Config;
 import org.traccar.config.Keys;
 import org.traccar.database.OpenIdProvider;
@@ -24,6 +28,7 @@ import org.traccar.helper.Log;
 import org.traccar.helper.LogAction;
 import org.traccar.helper.model.UserUtil;
 import org.traccar.mail.MailManager;
+import org.traccar.model.Command;
 import org.traccar.model.DataCollectionRequest;
 import org.traccar.model.Device;
 import org.traccar.model.ObjectOperation;
@@ -81,6 +86,12 @@ public class ServerResource extends BaseResource {
 
     @Inject
     private CacheManager cacheManager;
+
+    @Inject
+    private ServerManager serverManager;
+
+    @Inject
+    private CommandSenderManager commandSenderManager;
 
     @Inject
     private MailManager mailManager;
@@ -177,6 +188,50 @@ public class ServerResource extends BaseResource {
         }
     }
 
+    @Path("data-collection/capability")
+    @GET
+    public Map<String, Object> getDataCollectionCapability(@QueryParam("deviceId") long deviceId)
+            throws StorageException {
+        checkDataCollectionPageAccess();
+        if (deviceId <= 0) {
+            throw new BadRequestException("A valid device is required");
+        }
+        permissionsService.checkPermission(Device.class, getUserId(), deviceId);
+        Device device = storage.getObject(Device.class, new Request(
+                new Columns.All(), new Condition.Equals("id", deviceId)));
+        if (device == null) {
+            throw new BadRequestException("Device not found");
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        CommandSender sender = commandSenderManager.getSender(device);
+        if (sender != null) {
+            result.put("supported", sender.getSupportedCommands().contains(Command.TYPE_POSITION_SINGLE));
+            result.put("source", "commandSender");
+            result.put("protocol", null);
+            return result;
+        }
+
+        Position latestPosition = storage.getObject(Position.class, new Request(
+                new Columns.Include("protocol"),
+                new Condition.Equals("deviceId", deviceId),
+                new Order("fixTime", true, 1)));
+        if (latestPosition == null) {
+            result.put("supported", null);
+            result.put("source", "unknown");
+            result.put("protocol", null);
+            return result;
+        }
+
+        String protocolName = latestPosition.getProtocol();
+        BaseProtocol protocol = serverManager.getProtocol(protocolName);
+        result.put("supported", protocol != null
+                && protocol.getSupportedDataCommands().contains(Command.TYPE_POSITION_SINGLE));
+        result.put("source", "protocol");
+        result.put("protocol", protocolName);
+        return result;
+    }
+
     @Path("data-collection/report")
     @GET
     public List<Map<String, Object>> getDataCollectionReport(
@@ -194,10 +249,8 @@ public class ServerResource extends BaseResource {
                 new Columns.All(),
                 new Condition.And(
                         new Condition.Equals("deviceId", deviceId),
-                        new Condition.And(
-                                new Condition.Equals("sent", true),
-                                new Condition.Between("sentAt", from, to))),
-                new Order("sentAt", true, limit, 0)));
+                        new Condition.Between("requestedAt", from, to)),
+                new Order("requestedAt", true, limit, 0)));
 
         List<Map<String, Object>> result = new java.util.ArrayList<>();
         for (DataCollectionRequest collectionRequest : requests) {
@@ -209,6 +262,7 @@ public class ServerResource extends BaseResource {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("id", collectionRequest.getId());
             item.put("requestedAt", collectionRequest.getRequestedAt());
+            item.put("sent", collectionRequest.getSent());
             item.put("sentAt", collectionRequest.getSentAt());
             item.put("responded", collectionRequest.getResponded() && position != null);
             item.put("responseAt", position != null ? collectionRequest.getResponseAt() : null);

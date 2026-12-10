@@ -105,6 +105,9 @@ public class UserResource extends BaseObjectResource<User> {
     @PermitAll
     @POST
     public Response add(User entity) throws StorageException {
+        if (getUserId() > 0) {
+            permissionsService.checkUiActionPermission(getUserId(), "users.create");
+        }
         if (entity.getAttributes() != null && entity.getAttributes().containsKey("uiPermissions")) {
             User actor = getUserId() > 0 ? permissionsService.getUser(getUserId()) : null;
             if (getUserId() != 1 || actor == null || !actor.getAdministrator()) {

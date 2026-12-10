@@ -101,6 +101,10 @@ public class TaskDataCollection extends SingleScheduleTask {
             }
             LOGGER.info("Automatic data collection cycle completed: {} request(s), {} skipped device(s)",
                     requested, skipped);
+            if (requested == 0 && skipped > 0) {
+                LOGGER.warn("No automatic position requests were created in this cycle. Check the per-device skip messages; "
+                        + "the protocol or command sender must support the positionSingle command.");
+            }
         } catch (Exception e) {
             LOGGER.warn("Automatic data collection task failed", e);
         }
@@ -110,6 +114,8 @@ public class TaskDataCollection extends SingleScheduleTask {
         CommandSender sender = commandSenderManager.getSender(device);
         if (sender != null) {
             if (!sender.getSupportedCommands().contains(Command.TYPE_POSITION_SINGLE)) {
+                LOGGER.info("Automatic position request skipped for device {}: command {} is not supported by its command sender",
+                        device.getId(), Command.TYPE_POSITION_SINGLE);
                 return false;
             }
         } else {
@@ -124,6 +130,8 @@ public class TaskDataCollection extends SingleScheduleTask {
                 BaseProtocol protocol = serverManager.getProtocol(latestPosition.getProtocol());
                 if (protocol == null
                         || !protocol.getSupportedDataCommands().contains(Command.TYPE_POSITION_SINGLE)) {
+                    LOGGER.info("Automatic position request skipped for device {}: protocol {} does not support command {}",
+                            device.getId(), latestPosition.getProtocol(), Command.TYPE_POSITION_SINGLE);
                     return false;
                 }
             }
@@ -137,6 +145,8 @@ public class TaskDataCollection extends SingleScheduleTask {
                         new Condition.Equals("deviceId", device.getId()),
                         new Condition.Equals("type", Command.TYPE_POSITION_SINGLE))));
         if (queuedCommand != null) {
+            LOGGER.debug("Automatic position request skipped for device {}: a position request is already queued",
+                    device.getId());
             return false;
         }
 
