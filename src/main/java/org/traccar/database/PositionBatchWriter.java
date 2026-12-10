@@ -15,17 +15,23 @@
  */
 package org.traccar.database;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.traccar.config.Config;
 import org.traccar.config.Keys;
+import org.traccar.model.DataCollectionRequest;
 import org.traccar.model.Position;
 import org.traccar.storage.Storage;
 import org.traccar.storage.StorageException;
 import org.traccar.storage.query.Columns;
+import org.traccar.storage.query.Condition;
+import org.traccar.storage.query.Order;
 import org.traccar.storage.query.Request;
 
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -36,6 +42,7 @@ import java.util.concurrent.TimeUnit;
 @Singleton
 public class PositionBatchWriter {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(PositionBatchWriter.class);
     private static final Request INSERT_REQUEST = new Request(new Columns.Exclude("id"));
 
     private record Entry(Position position, CompletableFuture<Long> future) {}
@@ -63,7 +70,9 @@ public class PositionBatchWriter {
         CompletableFuture<Long> future = new CompletableFuture<>();
         if (queue == null) {
             try {
-                future.complete(storage.addObject(position, INSERT_REQUEST));
+                long id = storage.addObject(position, INSERT_REQUEST);
+                registerDataCollectionResponse(position, id);
+                future.complete(id);
             } catch (StorageException error) {
                 future.completeExceptionally(error);
             }
@@ -71,6 +80,33 @@ public class PositionBatchWriter {
             queue.offer(new Entry(position, future));
         }
         return future;
+    }
+
+
+    private void registerDataCollectionResponse(Position position, long positionId) {
+        try {
+            Date serverTime = position.getServerTime() != null ? position.getServerTime() : new Date();
+            DataCollectionRequest pendingRequest = storage.getObject(DataCollectionRequest.class, new Request(
+                    new Columns.All(),
+                    new Condition.And(
+                            new Condition.Equals("deviceId", position.getDeviceId()),
+                            new Condition.Equals("sent", true),
+                            new Condition.Equals("responded", false),
+                            new Condition.Compare("sentAt", "<=", serverTime)),
+                    new Order("sentAt", false, 1)));
+            if (pendingRequest != null) {
+                pendingRequest.setResponded(true);
+                pendingRequest.setResponseAt(serverTime);
+                pendingRequest.setResponsePositionId(positionId);
+                storage.updateObject(pendingRequest, new Request(
+                        new Columns.Include("responded", "responseAt", "responsePositionId"),
+                        new Condition.Equals("id", pendingRequest.getId())));
+            }
+        } catch (StorageException error) {
+            // Position storage must remain successful even if response correlation fails.
+            LOGGER.warn("Failed to correlate automatic data collection response for device {}",
+                    position.getDeviceId(), error);
+        }
     }
 
     private void flush() {
@@ -86,6 +122,7 @@ public class PositionBatchWriter {
             List<Position> positions = batch.stream().map(Entry::position).toList();
             List<Long> ids = storage.addObjects(positions, INSERT_REQUEST);
             for (int i = 0; i < batch.size(); i++) {
+                registerDataCollectionResponse(positions.get(i), ids.get(i));
                 batch.get(i).future().complete(ids.get(i));
             }
         } catch (Exception error) {

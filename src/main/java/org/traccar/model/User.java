@@ -271,10 +271,10 @@ public class User extends ExtendedModel implements UserRestrictions, Disableable
         if (uiPermissionsValue instanceof Map<?, ?> uiPermissions) {
             Object pagesValue = uiPermissions.get("pages");
             if (pagesValue instanceof Map<?, ?> pages) {
-                return !Boolean.FALSE.equals(pages.get(pageKey));
+                return Boolean.TRUE.equals(pages.get(pageKey));
             }
         }
-        return true;
+        return false;
     }
 
     @JsonIgnore
@@ -310,11 +310,11 @@ public class User extends ExtendedModel implements UserRestrictions, Disableable
         if (permissionKey != null && uiPermissionsValue instanceof Map<?, ?> uiPermissions) {
             Object pagesValue = uiPermissions.get("pages");
             if (pagesValue instanceof Map<?, ?> pages) {
-                return Boolean.FALSE.equals(pages.get("reports"))
-                        || Boolean.FALSE.equals(pages.get(permissionKey));
+                return !Boolean.TRUE.equals(pages.get("reports"))
+                        || !Boolean.TRUE.equals(pages.get(permissionKey));
             }
         }
-        return false;
+        return true;
     }
 
     private String poiLayer;

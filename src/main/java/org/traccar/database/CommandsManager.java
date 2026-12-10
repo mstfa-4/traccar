@@ -23,6 +23,7 @@ import org.traccar.broadcast.BroadcastService;
 import org.traccar.command.CommandSender;
 import org.traccar.command.CommandSenderManager;
 import org.traccar.model.Command;
+import org.traccar.model.DataCollectionRequest;
 import org.traccar.model.Device;
 import org.traccar.model.Event;
 import org.traccar.model.ObjectOperation;
@@ -42,8 +43,11 @@ import org.traccar.storage.query.Request;
 import jakarta.annotation.Nullable;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Date;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 @Singleton
@@ -119,7 +123,23 @@ public class CommandsManager implements BroadcastInterface {
                 }
             }
         }
+        markDataCollectionRequestSent(command);
         return null;
+    }
+
+    private void markDataCollectionRequestSent(Command command) throws StorageException {
+        long requestId = command.getLong(DataCollectionRequest.REQUEST_ID_ATTRIBUTE);
+        if (requestId == 0) {
+            return;
+        }
+        DataCollectionRequest collectionRequest = storage.getObject(DataCollectionRequest.class, new Request(
+                new Columns.All(), new Condition.Equals("id", requestId)));
+        if (collectionRequest != null && !collectionRequest.getSent()) {
+            collectionRequest.setSent(true);
+            collectionRequest.setSentAt(new Date());
+            storage.updateObject(collectionRequest, new Request(
+                    new Columns.Include("sent", "sentAt"), new Condition.Equals("id", requestId)));
+        }
     }
 
     public Collection<Command> readQueuedCommands(long deviceId) {
@@ -142,7 +162,13 @@ public class CommandsManager implements BroadcastInterface {
                 events.put(event, null);
             }
             notificationManager.updateEvents(events);
-            return commands.stream().map(QueuedCommand::toCommand).toList();
+            List<Command> result = new ArrayList<>();
+            for (QueuedCommand queuedCommand : commands) {
+                Command command = queuedCommand.toCommand();
+                markDataCollectionRequestSent(command);
+                result.add(command);
+            }
+            return result;
         } catch (StorageException e) {
             throw new RuntimeException(e);
         }

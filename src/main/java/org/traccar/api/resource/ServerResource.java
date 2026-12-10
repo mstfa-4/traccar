@@ -24,6 +24,7 @@ import org.traccar.helper.Log;
 import org.traccar.helper.LogAction;
 import org.traccar.helper.model.UserUtil;
 import org.traccar.mail.MailManager;
+import org.traccar.model.DataCollectionRequest;
 import org.traccar.model.Device;
 import org.traccar.model.ObjectOperation;
 import org.traccar.model.Position;
@@ -59,10 +60,12 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.Collection;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TimeZone;
@@ -176,7 +179,7 @@ public class ServerResource extends BaseResource {
 
     @Path("data-collection/report")
     @GET
-    public Stream<Position> getDataCollectionReport(
+    public List<Map<String, Object>> getDataCollectionReport(
             @QueryParam("deviceId") long deviceId,
             @QueryParam("from") Date from,
             @QueryParam("to") Date to) throws StorageException {
@@ -187,12 +190,111 @@ public class ServerResource extends BaseResource {
         }
         permissionsService.checkPermission(Device.class, getUserId(), deviceId);
         int limit = config.getInteger(Keys.REPORT_MAX_POSITIONS);
-        return storage.getObjectsStream(Position.class, new Request(
+        List<DataCollectionRequest> requests = storage.getObjects(DataCollectionRequest.class, new Request(
                 new Columns.All(),
                 new Condition.And(
                         new Condition.Equals("deviceId", deviceId),
-                        new Condition.Between("serverTime", from, to)),
-                new Order("serverTime", false, limit, 0)));
+                        new Condition.Equals("sent", true),
+                        new Condition.Between("sentAt", from, to)),
+                new Order("sentAt", true, limit, 0)));
+
+        List<Map<String, Object>> result = new java.util.ArrayList<>();
+        for (DataCollectionRequest collectionRequest : requests) {
+            Position position = collectionRequest.getResponded()
+                    ? storage.getObject(Position.class, new Request(
+                            new Columns.All(),
+                            new Condition.Equals("id", collectionRequest.getResponsePositionId())))
+                    : null;
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", collectionRequest.getId());
+            item.put("requestedAt", collectionRequest.getRequestedAt());
+            item.put("sentAt", collectionRequest.getSentAt());
+            item.put("responded", collectionRequest.getResponded() && position != null);
+            item.put("responseAt", position != null ? collectionRequest.getResponseAt() : null);
+            item.put("serverTime", position != null ? position.getServerTime() : null);
+            item.put("fixTime", position != null ? position.getFixTime() : null);
+            item.put("latitude", position != null ? position.getLatitude() : null);
+            item.put("longitude", position != null ? position.getLongitude() : null);
+            result.add(item);
+        }
+        return result;
+    }
+
+    @Path("status")
+    @GET
+    public Map<String, Object> getSystemStatus() throws StorageException {
+        permissionsService.checkAdmin(getUserId());
+        User user = permissionsService.getUser(getUserId());
+        if (user == null || !user.hasUiPagePermission("settings")
+                || !user.hasUiPagePermission("settings.serverStatus")) {
+            throw new SecurityException("Server status page access is disabled for this account");
+        }
+
+        var operatingSystem = ManagementFactory.getOperatingSystemMXBean();
+        var runtime = ManagementFactory.getRuntimeMXBean();
+        var memory = ManagementFactory.getMemoryMXBean();
+        var heap = memory.getHeapMemoryUsage();
+        var nonHeap = memory.getNonHeapMemoryUsage();
+        var threads = ManagementFactory.getThreadMXBean();
+        com.sun.management.OperatingSystemMXBean extendedOperatingSystem =
+                operatingSystem instanceof com.sun.management.OperatingSystemMXBean extended
+                        ? extended : null;
+
+        long totalMemory = extendedOperatingSystem != null ? extendedOperatingSystem.getTotalMemorySize() : -1;
+        long freeMemory = extendedOperatingSystem != null ? extendedOperatingSystem.getFreeMemorySize() : -1;
+        long totalSwap = extendedOperatingSystem != null ? extendedOperatingSystem.getTotalSwapSpaceSize() : -1;
+        long freeSwap = extendedOperatingSystem != null ? extendedOperatingSystem.getFreeSwapSpaceSize() : -1;
+        double cpuLoad = extendedOperatingSystem != null ? extendedOperatingSystem.getCpuLoad() : -1;
+        double processCpuLoad = extendedOperatingSystem != null ? extendedOperatingSystem.getProcessCpuLoad() : -1;
+
+        File disk = new File(System.getProperty("user.dir", ".")).getAbsoluteFile();
+        long diskTotal = disk.getTotalSpace();
+        long diskFree = disk.getFreeSpace();
+
+        Map<String, Object> status = new LinkedHashMap<>();
+        status.put("timestamp", new Date());
+        status.put("osName", operatingSystem.getName());
+        status.put("osVersion", operatingSystem.getVersion());
+        status.put("osArchitecture", operatingSystem.getArch());
+        status.put("javaVersion", System.getProperty("java.version"));
+        status.put("javaVm", runtime.getVmName());
+        status.put("javaVendor", runtime.getVmVendor());
+        status.put("javaHome", System.getProperty("java.home"));
+        status.put("availableProcessors", operatingSystem.getAvailableProcessors());
+        status.put("systemCpuPercent", asPercent(cpuLoad));
+        status.put("processCpuPercent", asPercent(processCpuLoad));
+        status.put("systemLoadAverage", operatingSystem.getSystemLoadAverage());
+        status.put("systemMemoryTotal", totalMemory);
+        status.put("systemMemoryFree", freeMemory);
+        status.put("systemMemoryUsed", totalMemory >= 0 && freeMemory >= 0 ? totalMemory - freeMemory : -1);
+        status.put("systemMemoryPercent", totalMemory > 0 && freeMemory >= 0
+                ? asPercent((totalMemory - freeMemory) / (double) totalMemory) : -1);
+        status.put("systemSwapTotal", totalSwap);
+        status.put("systemSwapFree", freeSwap);
+        status.put("systemSwapUsed", totalSwap >= 0 && freeSwap >= 0 ? totalSwap - freeSwap : -1);
+        status.put("systemSwapPercent", totalSwap > 0 && freeSwap >= 0
+                ? asPercent((totalSwap - freeSwap) / (double) totalSwap) : -1);
+        status.put("heapUsed", heap.getUsed());
+        status.put("heapCommitted", heap.getCommitted());
+        status.put("heapMax", heap.getMax());
+        status.put("heapPercent", heap.getMax() > 0 ? asPercent(heap.getUsed() / (double) heap.getMax()) : -1);
+        status.put("nonHeapUsed", nonHeap.getUsed());
+        status.put("nonHeapCommitted", nonHeap.getCommitted());
+        status.put("diskPath", disk.getPath());
+        status.put("diskTotal", diskTotal);
+        status.put("diskFree", diskFree);
+        status.put("diskUsable", disk.getUsableSpace());
+        status.put("diskUsed", diskTotal > 0 ? diskTotal - diskFree : -1);
+        status.put("diskPercent", diskTotal > 0 ? asPercent((diskTotal - diskFree) / (double) diskTotal) : -1);
+        status.put("uptime", runtime.getUptime());
+        status.put("threadCount", threads.getThreadCount());
+        status.put("peakThreadCount", threads.getPeakThreadCount());
+        status.put("timezone", TimeZone.getDefault().getID());
+        return status;
+    }
+
+    private static double asPercent(double ratio) {
+        return ratio < 0 ? -1 : Math.round(ratio * 10000.0) / 100.0;
     }
 
     @Path("data-collection")

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+  xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+                      http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.4.xsd"
+  logicalFilePath="changelog-6.22.0">
+
+  <changeSet author="author" id="changelog-6.22.0">
+    <createTable tableName="tc_data_collection_requests">
+      <column name="id" type="BIGINT" autoIncrement="true">
+        <constraints primaryKey="true" />
+      </column>
+      <column name="deviceid" type="BIGINT">
+        <constraints nullable="false" />
+      </column>
+      <column name="requestedat" type="TIMESTAMP">
+        <constraints nullable="false" />
+      </column>
+      <column name="sent" type="BOOLEAN" defaultValueBoolean="false">
+        <constraints nullable="false" />
+      </column>
+      <column name="sentat" type="TIMESTAMP" />
+      <column name="responded" type="BOOLEAN" defaultValueBoolean="false">
+        <constraints nullable="false" />
+      </column>
+      <column name="responseat" type="TIMESTAMP" />
+      <column name="responsepositionid" type="BIGINT" defaultValueNumeric="0">
+        <constraints nullable="false" />
+      </column>
+    </createTable>
+
+    <createIndex tableName="tc_data_collection_requests" indexName="idx_data_collection_device_request">
+      <column name="deviceid" />
+      <column name="requestedat" />
+    </createIndex>
+
+    <createIndex tableName="tc_data_collection_requests" indexName="idx_data_collection_pending">
+      <column name="deviceid" />
+      <column name="sent" />
+      <column name="responded" />
+      <column name="sentat" />
+    </createIndex>
+  </changeSet>
+
+</databaseChangeLog>

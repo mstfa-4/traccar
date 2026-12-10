@@ -17,6 +17,7 @@ import org.traccar.command.CommandSender;
 import org.traccar.command.CommandSenderManager;
 import org.traccar.database.CommandsManager;
 import org.traccar.model.Command;
+import org.traccar.model.DataCollectionRequest;
 import org.traccar.model.Device;
 import org.traccar.model.Position;
 import org.traccar.model.QueuedCommand;
@@ -28,6 +29,7 @@ import org.traccar.storage.query.Order;
 import org.traccar.storage.query.Request;
 
 import jakarta.inject.Inject;
+import java.util.Date;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
@@ -138,11 +140,23 @@ public class TaskDataCollection extends SingleScheduleTask {
             return false;
         }
 
+        DataCollectionRequest collectionRequest = new DataCollectionRequest();
+        collectionRequest.setDeviceId(device.getId());
+        collectionRequest.setRequestedAt(new Date());
+        long requestId = storage.addObject(collectionRequest, new Request(new Columns.Exclude("id")));
+
         Command command = new Command();
         command.setDeviceId(device.getId());
         command.setType(Command.TYPE_POSITION_SINGLE);
         command.setTextChannel(false);
-        commandsManager.sendCommand(command);
-        return true;
+        command.set(DataCollectionRequest.REQUEST_ID_ATTRIBUTE, requestId);
+        try {
+            commandsManager.sendCommand(command);
+            return true;
+        } catch (Exception error) {
+            // Failed sends and unsupported devices must not appear in the report.
+            storage.removeObject(DataCollectionRequest.class, new Request(new Condition.Equals("id", requestId)));
+            throw error;
+        }
     }
 }
