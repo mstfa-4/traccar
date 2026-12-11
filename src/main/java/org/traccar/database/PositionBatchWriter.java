@@ -86,22 +86,73 @@ public class PositionBatchWriter {
     private void registerDataCollectionResponse(Position position, long positionId) {
         try {
             Date serverTime = position.getServerTime() != null ? position.getServerTime() : new Date();
-            DataCollectionRequest pendingRequest = storage.getObject(DataCollectionRequest.class, new Request(
+            Object requestIdValue = position.getAttributes().get(DataCollectionRequest.REQUEST_ID_ATTRIBUTE);
+            long requestId = requestIdValue instanceof Number number ? number.longValue() : 0;
+            if (requestId > 0) {
+                DataCollectionRequest request = storage.getObject(DataCollectionRequest.class, new Request(
+                        new Columns.All(), new Condition.Equals("id", requestId)));
+                if (request != null && request.getSent()) {
+                    boolean locationReceived = Boolean.TRUE.equals(
+                            position.getAttributes().get("dataCollectionLocationReceived"));
+                    request.setResponded(true);
+                    request.setResponseAt(serverTime);
+                    if (locationReceived) {
+                        request.setLocationReceived(true);
+                        request.setResponsePositionId(positionId);
+                    }
+                    storage.updateObject(request, new Request(
+                            new Columns.Include("responded", "responseAt", "locationReceived", "responsePositionId"),
+                            new Condition.Equals("id", request.getId())));
+                }
+                return;
+            }
+
+            boolean gt06Heartbeat = "gt06".equalsIgnoreCase(position.getProtocol())
+                    && position.getAttributes().get(Position.KEY_TYPE) instanceof Number type
+                    && type.intValue() == 0x13;
+            DataCollectionRequest pendingRequest;
+            if (gt06Heartbeat) {
+                pendingRequest = storage.getObject(DataCollectionRequest.class, new Request(
+                        new Columns.All(),
+                        new Condition.And(
+                                new Condition.Equals("deviceId", position.getDeviceId()),
+                                new Condition.And(
+                                        new Condition.Equals("protocol", "gt06"),
+                                        new Condition.And(
+                                                new Condition.Equals("sent", true),
+                                                new Condition.And(
+                                                        new Condition.Equals("statusReceived", false),
+                                                        new Condition.Compare("sentAt", "<=", serverTime))))),
+                        new Order("sentAt", false, 1)));
+                if (pendingRequest != null) {
+                    pendingRequest.setResponded(true);
+                    pendingRequest.setStatusReceived(true);
+                    pendingRequest.setStatusPositionId(positionId);
+                    pendingRequest.setResponseAt(serverTime);
+                    storage.updateObject(pendingRequest, new Request(
+                            new Columns.Include("responded", "statusReceived", "statusPositionId", "responseAt"),
+                            new Condition.Equals("id", pendingRequest.getId())));
+                }
+                return;
+            }
+
+            pendingRequest = storage.getObject(DataCollectionRequest.class, new Request(
                     new Columns.All(),
                     new Condition.And(
                             new Condition.Equals("deviceId", position.getDeviceId()),
                             new Condition.And(
                                     new Condition.Equals("sent", true),
                                     new Condition.And(
-                                            new Condition.Equals("responded", false),
+                                            new Condition.Equals("locationReceived", false),
                                             new Condition.Compare("sentAt", "<=", serverTime)))),
                     new Order("sentAt", false, 1)));
             if (pendingRequest != null) {
                 pendingRequest.setResponded(true);
+                pendingRequest.setLocationReceived(true);
                 pendingRequest.setResponseAt(serverTime);
                 pendingRequest.setResponsePositionId(positionId);
                 storage.updateObject(pendingRequest, new Request(
-                        new Columns.Include("responded", "responseAt", "responsePositionId"),
+                        new Columns.Include("responded", "locationReceived", "responseAt", "responsePositionId"),
                         new Condition.Equals("id", pendingRequest.getId())));
             }
         } catch (StorageException error) {

@@ -45,6 +45,17 @@ public class DistanceHandler extends BasePositionHandler {
     @Override
     public void onPosition(Position position, Callback callback) {
 
+        if (position.getBoolean("dataCollectionStatusSample")
+                || position.getBoolean("dataCollectionCommandResponse")
+                && !position.getBoolean("dataCollectionLocationReceived")) {
+            Position last = cacheManager.getPosition(position.getDeviceId());
+            position.set(Position.KEY_DISTANCE, 0.0);
+            position.set(Position.KEY_TOTAL_DISTANCE, last != null
+                    ? last.getDouble(Position.KEY_TOTAL_DISTANCE) : 0.0);
+            callback.processed(false);
+            return;
+        }
+
         double distance = 0.0;
         if (position.hasAttribute(Position.KEY_DISTANCE)) {
             distance = position.getDouble(Position.KEY_DISTANCE);

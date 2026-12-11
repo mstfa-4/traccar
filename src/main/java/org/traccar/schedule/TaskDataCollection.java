@@ -48,7 +48,6 @@ public class TaskDataCollection extends SingleScheduleTask {
     private final CommandsManager commandsManager;
     private final CommandSenderManager commandSenderManager;
     private final ServerManager serverManager;
-
     private volatile long lastExecutionTime;
 
     @Inject
@@ -101,7 +100,7 @@ public class TaskDataCollection extends SingleScheduleTask {
             int skipped = 0;
             for (Device device : storage.getObjects(Device.class, new Request(new Columns.All()))) {
                 try {
-                    RequestResult result = requestPosition(device, selectedProtocols);
+                    RequestResult result = requestPosition(device, selectedProtocols, server);
                     switch (result) {
                         case REQUESTED -> requested++;
                         case FILTERED -> filtered++;
@@ -116,7 +115,7 @@ public class TaskDataCollection extends SingleScheduleTask {
                             + "{} skipped device(s)", requested, filtered, skipped);
             if (requested == 0 && skipped > 0) {
                 LOGGER.warn("No automatic position requests were created in this cycle. Check the per-device skip messages; "
-                        + "the selected protocol must be active and support the positionSingle command.");
+                        + "the selected protocol must be active and support positionSingle, or have a GT06 query profile.");
             }
         } catch (Exception e) {
             LOGGER.warn("Automatic data collection task failed", e);
@@ -153,7 +152,7 @@ public class TaskDataCollection extends SingleScheduleTask {
         SKIPPED,
     }
 
-    private RequestResult requestPosition(Device device, Set<String> selectedProtocols) throws Exception {
+    private RequestResult requestPosition(Device device, Set<String> selectedProtocols, Server server) throws Exception {
         Position latestPosition = storage.getObject(Position.class, new Request(
                 new Columns.Include("protocol"),
                 new Condition.Equals("deviceId", device.getId()),
@@ -168,8 +167,22 @@ public class TaskDataCollection extends SingleScheduleTask {
             return RequestResult.FILTERED;
         }
 
+        boolean gt06 = "gt06".equalsIgnoreCase(protocolName);
+        String commandData = null;
         CommandSender sender = commandSenderManager.getSender(device);
-        if (sender != null) {
+        if (gt06) {
+            commandData = resolveGt06Command(device, server);
+            if (commandData == null) {
+                LOGGER.info("Automatic GT06 request skipped for device {}: no query profile matches model '{}'",
+                        device.getId(), device.getModel());
+                return RequestResult.SKIPPED;
+            }
+            if (sender != null && !sender.getSupportedCommands().contains(Command.TYPE_CUSTOM)) {
+                LOGGER.info("Automatic GT06 request skipped for device {}: configured command sender does not support custom GT06 query commands",
+                        device.getId());
+                return RequestResult.SKIPPED;
+            }
+        } else if (sender != null) {
             if (!sender.getSupportedCommands().contains(Command.TYPE_POSITION_SINGLE)) {
                 LOGGER.info("Automatic position request skipped for device {}: command {} is not supported by its command sender",
                         device.getId(), Command.TYPE_POSITION_SINGLE);
@@ -185,32 +198,36 @@ public class TaskDataCollection extends SingleScheduleTask {
             }
         }
 
-        // Offline devices are intentionally included. CommandsManager queues the
-        // request until the device reconnects; avoid adding duplicate queue entries.
-        QueuedCommand queuedCommand = storage.getObject(QueuedCommand.class, new Request(
-                new Columns.Include("id"),
-                new Condition.And(
-                        new Condition.Equals("deviceId", device.getId()),
-                        new Condition.Equals("type", Command.TYPE_POSITION_SINGLE))));
-        if (queuedCommand != null) {
-            LOGGER.debug("Automatic position request skipped for device {}: a position request is already queued",
-                    device.getId());
-            return RequestResult.SKIPPED;
+        // Do not queue another automatic request while an earlier one is already waiting for reconnection.
+        for (QueuedCommand queuedCommand : storage.getObjects(QueuedCommand.class, new Request(
+                new Columns.All(), new Condition.Equals("deviceId", device.getId())))) {
+            if (queuedCommand.toCommand().getLong(DataCollectionRequest.REQUEST_ID_ATTRIBUTE) != 0) {
+                LOGGER.debug("Automatic data request skipped for device {}: an earlier request is already queued",
+                        device.getId());
+                return RequestResult.SKIPPED;
+            }
         }
 
         DataCollectionRequest collectionRequest = new DataCollectionRequest();
         collectionRequest.setDeviceId(device.getId());
         collectionRequest.setRequestedAt(new Date());
+        collectionRequest.setProtocol(protocolName);
+        collectionRequest.setDeviceModel(device.getModel());
+        collectionRequest.setCommand(gt06 && commandData != null ? commandData : Command.TYPE_POSITION_SINGLE);
         long requestId = storage.addObject(collectionRequest, new Request(new Columns.Exclude("id")));
 
         Command command = new Command();
         command.setDeviceId(device.getId());
-        command.setType(Command.TYPE_POSITION_SINGLE);
+        boolean customGt06Command = gt06 && commandData != null;
+        command.setType(customGt06Command ? Command.TYPE_CUSTOM : Command.TYPE_POSITION_SINGLE);
+        if (customGt06Command) {
+            command.set(Command.KEY_DATA, commandData);
+        }
         command.setTextChannel(false);
         command.set(DataCollectionRequest.REQUEST_ID_ATTRIBUTE, requestId);
         try {
-            // CommandsManager routes this typed command through the selected protocol's encoder,
-            // which builds the protocol-specific wire message for the tracker.
+            // GT06 queries are wrapped by its encoder as protocol 0x80; other protocols
+            // use their native positionSingle implementation.
             commandsManager.sendCommand(command);
             return RequestResult.REQUESTED;
         } catch (Exception error) {
@@ -218,4 +235,27 @@ public class TaskDataCollection extends SingleScheduleTask {
             throw error;
         }
     }
+
+    private String resolveGt06Command(Device device, Server server) {
+        Object value = server.getAttributes().get("dataCollection.gt06Profiles");
+        if (!(value instanceof Collection<?> profiles)) {
+            return null;
+        }
+        String model = device.getModel() != null ? device.getModel().trim() : "";
+        if (model.isEmpty()) {
+            return null;
+        }
+        for (Object profile : profiles) {
+            if (!(profile instanceof java.util.Map<?, ?> map)
+                    || !(map.get("model") instanceof String profileModel)
+                    || !(map.get("command") instanceof String profileCommand)) {
+                continue;
+            }
+            if (!"*".equals(profileModel.trim()) && profileModel.trim().equalsIgnoreCase(model)) {
+                return "DWXX#".equals(profileCommand) ? profileCommand : null;
+            }
+        }
+        return null;
+    }
+
 }

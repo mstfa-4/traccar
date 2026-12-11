@@ -153,6 +153,12 @@ public class CommandsManager implements BroadcastInterface {
             return true;
         }
 
+        DataCollectionRequest collectionRequest = storage.getObject(DataCollectionRequest.class, new Request(
+                new Columns.All(), new Condition.Equals("id", requestId)));
+        if (collectionRequest == null) {
+            return false;
+        }
+
         Server server = storage.getObject(Server.class, new Request(new Columns.All()));
         if (server == null || !server.getAttributes().containsKey("dataCollection.protocols")) {
             return true;
@@ -166,11 +172,62 @@ public class CommandsManager implements BroadcastInterface {
                 new Columns.Include("protocol"),
                 new Condition.Equals("deviceId", command.getDeviceId()),
                 new Order("fixTime", true, 1)));
-        if (latestPosition == null || !protocols.contains(latestPosition.getProtocol())) {
+        if (latestPosition == null || latestPosition.getProtocol() == null
+                || !protocols.contains(latestPosition.getProtocol())) {
             return false;
         }
+
+        // Requests created before protocol metadata was added keep the former native-command behavior.
+        if (collectionRequest.getProtocol() == null) {
+            BaseProtocol legacyProtocol = serverManager.getProtocol(latestPosition.getProtocol());
+            return Command.TYPE_POSITION_SINGLE.equals(command.getType()) && legacyProtocol != null
+                    && legacyProtocol.getSupportedDataCommands().contains(Command.TYPE_POSITION_SINGLE);
+        }
+
+        if (!latestPosition.getProtocol().equalsIgnoreCase(collectionRequest.getProtocol())) {
+            return false;
+        }
+
+        if ("gt06".equalsIgnoreCase(collectionRequest.getProtocol())) {
+            if (!Command.TYPE_CUSTOM.equals(command.getType())) {
+                return false;
+            }
+            Device device = storage.getObject(Device.class, new Request(
+                    new Columns.All(), new Condition.Equals("id", command.getDeviceId())));
+            if (device == null) {
+                return false;
+            }
+            String selectedCommand = resolveGt06Command(device, server);
+            return selectedCommand != null
+                    && selectedCommand.equals(command.getString(Command.KEY_DATA))
+                    && selectedCommand.equals(collectionRequest.getCommand());
+        }
+
         BaseProtocol protocol = serverManager.getProtocol(latestPosition.getProtocol());
-        return protocol != null && protocol.getSupportedDataCommands().contains(Command.TYPE_POSITION_SINGLE);
+        return Command.TYPE_POSITION_SINGLE.equals(command.getType())
+                && protocol != null && protocol.getSupportedDataCommands().contains(Command.TYPE_POSITION_SINGLE);
+    }
+
+    private String resolveGt06Command(Device device, Server server) {
+        Object value = server.getAttributes().get("dataCollection.gt06Profiles");
+        if (!(value instanceof Collection<?> profiles)) {
+            return null;
+        }
+        String model = device.getModel() != null ? device.getModel().trim() : "";
+        if (model.isEmpty()) {
+            return null;
+        }
+        for (Object profile : profiles) {
+            if (!(profile instanceof Map<?, ?> map)
+                    || !(map.get("model") instanceof String profileModel)
+                    || !(map.get("command") instanceof String profileCommand)) {
+                continue;
+            }
+            if (!"*".equals(profileModel.trim()) && profileModel.trim().equalsIgnoreCase(model)) {
+                return "DWXX#".equals(profileCommand) ? profileCommand : null;
+            }
+        }
+        return null;
     }
 
     public Collection<Command> readQueuedCommands(long deviceId, int count) {

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+  xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+                      http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.4.xsd"
+  logicalFilePath="changelog-6.23.0">
+
+  <changeSet author="author" id="changelog-6.23.0">
+    <addColumn tableName="tc_data_collection_requests">
+      <column name="protocol" type="VARCHAR(64)" />
+      <column name="devicemodel" type="VARCHAR(128)" />
+      <column name="command" type="VARCHAR(256)" />
+      <column name="locationreceived" type="BOOLEAN" defaultValueBoolean="false">
+        <constraints nullable="false" />
+      </column>
+      <column name="statusreceived" type="BOOLEAN" defaultValueBoolean="false">
+        <constraints nullable="false" />
+      </column>
+      <column name="statuspositionid" type="BIGINT" defaultValueNumeric="0">
+        <constraints nullable="false" />
+      </column>
+    </addColumn>
+  </changeSet>
+
+</databaseChangeLog>

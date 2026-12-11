@@ -210,30 +210,41 @@ public class ServerResource extends BaseResource {
 
         Map<String, Object> result = new LinkedHashMap<>();
         CommandSender sender = commandSenderManager.getSender(device);
-        if (sender != null) {
-            result.put("supported", sender.getSupportedCommands().contains(Command.TYPE_POSITION_SINGLE));
-            result.put("source", "commandSender");
-            result.put("protocol", null);
-            return result;
-        }
-
         Position latestPosition = storage.getObject(Position.class, new Request(
                 new Columns.Include("protocol"),
                 new Condition.Equals("deviceId", deviceId),
                 new Order("fixTime", true, 1)));
-        if (latestPosition == null) {
-            result.put("supported", null);
-            result.put("source", "unknown");
+        if (latestPosition == null || latestPosition.getProtocol() == null) {
+            result.put("supported", sender != null
+                    ? sender.getSupportedCommands().contains(Command.TYPE_POSITION_SINGLE) : null);
+            result.put("source", sender != null ? "commandSender" : "unknown");
             result.put("protocol", null);
             return result;
         }
 
         String protocolName = latestPosition.getProtocol();
+        result.put("protocol", protocolName);
+        if ("gt06".equalsIgnoreCase(protocolName)) {
+            Server server = storage.getObject(Server.class, new Request(new Columns.All()));
+            String profileCommand = server != null ? getGt06ProfileCommand(device, server) : null;
+            boolean senderSupportsCustom = sender == null || sender.getSupportedCommands().contains(Command.TYPE_CUSTOM);
+            result.put("supported", profileCommand != null && senderSupportsCustom);
+            result.put("source", sender != null ? "gt06CommandSender" : "gt06Profile");
+            result.put("command", profileCommand);
+            result.put("deviceModel", device.getModel());
+            return result;
+        }
+
+        if (sender != null) {
+            result.put("supported", sender.getSupportedCommands().contains(Command.TYPE_POSITION_SINGLE));
+            result.put("source", "commandSender");
+            return result;
+        }
+
         BaseProtocol protocol = serverManager.getProtocol(protocolName);
         result.put("supported", protocol != null
                 && protocol.getSupportedDataCommands().contains(Command.TYPE_POSITION_SINGLE));
         result.put("source", "protocol");
-        result.put("protocol", protocolName);
         return result;
     }
 
@@ -259,25 +270,98 @@ public class ServerResource extends BaseResource {
 
         List<Map<String, Object>> result = new java.util.ArrayList<>();
         for (DataCollectionRequest collectionRequest : requests) {
-            Position position = collectionRequest.getResponded()
+            boolean legacyLocationResponse = collectionRequest.getProtocol() == null
+                    && collectionRequest.getResponsePositionId() > 0;
+            boolean locationReceived = collectionRequest.getLocationReceived() || legacyLocationResponse;
+            Position locationPosition = locationReceived && collectionRequest.getResponsePositionId() > 0
                     ? storage.getObject(Position.class, new Request(
                             new Columns.All(),
                             new Condition.Equals("id", collectionRequest.getResponsePositionId())))
                     : null;
+            Position statusPosition = collectionRequest.getStatusReceived()
+                    && collectionRequest.getStatusPositionId() > 0
+                    ? storage.getObject(Position.class, new Request(
+                            new Columns.All(),
+                            new Condition.Equals("id", collectionRequest.getStatusPositionId())))
+                    : null;
+            Position statusSource = statusPosition != null ? statusPosition : locationPosition;
+            boolean gt06Request = "gt06".equalsIgnoreCase(collectionRequest.getProtocol());
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("id", collectionRequest.getId());
+            item.put("protocol", collectionRequest.getProtocol());
+            item.put("deviceModel", collectionRequest.getDeviceModel());
+            item.put("command", collectionRequest.getCommand());
             item.put("requestedAt", collectionRequest.getRequestedAt());
             item.put("sent", collectionRequest.getSent());
             item.put("sentAt", collectionRequest.getSentAt());
-            item.put("responded", collectionRequest.getResponded() && position != null);
-            item.put("responseAt", position != null ? collectionRequest.getResponseAt() : null);
-            item.put("serverTime", position != null ? position.getServerTime() : null);
-            item.put("fixTime", position != null ? position.getFixTime() : null);
-            item.put("latitude", position != null ? position.getLatitude() : null);
-            item.put("longitude", position != null ? position.getLongitude() : null);
+            item.put("responded", collectionRequest.getResponded());
+            item.put("locationReceived", locationReceived);
+            item.put("statusReceived", collectionRequest.getStatusReceived());
+            item.put("responseAt", collectionRequest.getResponseAt());
+            Date locationServerTime = locationPosition != null ? locationPosition.getServerTime() : null;
+            Date statusServerTime = statusPosition != null ? statusPosition.getServerTime() : null;
+            item.put("serverTime", locationServerTime == null ? statusServerTime
+                    : statusServerTime == null || locationServerTime.after(statusServerTime)
+                    ? locationServerTime : statusServerTime);
+            item.put("fixTime", locationPosition != null
+                    && (!gt06Request || hasCollectionAttribute(locationPosition, "dataCollectionFixTimeReceived"))
+                    ? locationPosition.getFixTime() : null);
+            item.put("latitude", locationPosition != null && locationPosition.getValid()
+                    ? locationPosition.getLatitude() : null);
+            item.put("longitude", locationPosition != null && locationPosition.getValid()
+                    ? locationPosition.getLongitude() : null);
+            item.put("speed", locationPosition != null
+                    && (!gt06Request || hasCollectionAttribute(locationPosition, "dataCollectionSpeedReceived"))
+                    ? locationPosition.getSpeed() : null);
+            item.put("course", locationPosition != null
+                    && (!gt06Request || hasCollectionAttribute(locationPosition, "dataCollectionCourseReceived"))
+                    ? locationPosition.getCourse() : null);
+            item.put("altitude", locationPosition != null
+                    && (!gt06Request || hasCollectionAttribute(locationPosition, "dataCollectionAltitudeReceived"))
+                    ? locationPosition.getAltitude() : null);
+            item.put("ignition", getPositionAttribute(statusSource, Position.KEY_IGNITION));
+            item.put("distance", getPositionAttribute(locationPosition, Position.KEY_DISTANCE));
+            // Distance values are only meaningful for an actual location response.
+            // Do not fill them from a heartbeat carrying no new GPS fix.
+            item.put("totalDistance", getPositionAttribute(locationPosition, Position.KEY_TOTAL_DISTANCE));
+            Object gsm = getPositionAttribute(statusSource, "gsmSignalLevel");
+            if (gsm == null && !gt06Request) {
+                gsm = getPositionAttribute(statusSource, Position.KEY_RSSI);
+            }
+            item.put("gsm", gsm);
+            item.put("gprs", firstPositionAttribute(statusSource,
+                    "gprsSignal", "gprsRssi", "gprsLevel", "gprsAntenna", "gprs", "gprsQuality"));
+            Object batteryLevel = getPositionAttribute(statusSource, Position.KEY_BATTERY_LEVEL);
+            if (batteryLevel instanceof Number number
+                    && (number.doubleValue() < 0 || number.doubleValue() > 100)) {
+                batteryLevel = null;
+            }
+            item.put("batteryLevel", batteryLevel);
+            item.put("powerLevel", getPositionAttribute(statusSource, "powerLevel"));
             result.add(item);
         }
         return result;
+    }
+
+    private static boolean hasCollectionAttribute(Position position, String name) {
+        return position != null && Boolean.TRUE.equals(position.getAttributes().get(name));
+    }
+
+    private static Object getPositionAttribute(Position position, String name) {
+        return position != null ? position.getAttributes().get(name) : null;
+    }
+
+    private static Object firstPositionAttribute(Position position, String... names) {
+        if (position == null) {
+            return null;
+        }
+        for (String name : names) {
+            Object value = position.getAttributes().get(name);
+            if (value != null) {
+                return value;
+            }
+        }
+        return null;
     }
 
     @Path("status")
@@ -358,6 +442,44 @@ public class ServerResource extends BaseResource {
     }
 
     private static final String DATA_COLLECTION_PROTOCOLS_ATTRIBUTE = "dataCollection.protocols";
+    private static final String DATA_COLLECTION_GT06_PROFILES_ATTRIBUTE = "dataCollection.gt06Profiles";
+    private static final Set<String> GT06_COLLECTION_COMMANDS = Set.of("DWXX#");
+
+    private String getGt06ProfileCommand(Device device, Server server) {
+        String model = device.getModel() != null ? device.getModel().trim() : "";
+        if (model.isEmpty()) {
+            return null;
+        }
+        for (Map<String, String> profile : getGt06Profiles(server)) {
+            String profileModel = profile.get("model");
+            if (!"*".equals(profileModel) && profileModel.equalsIgnoreCase(model)) {
+                return profile.get("command");
+            }
+        }
+        return null;
+    }
+
+    private List<Map<String, String>> getGt06Profiles(Server server) {
+        Object value = server.getAttributes().get(DATA_COLLECTION_GT06_PROFILES_ATTRIBUTE);
+        if (value instanceof Collection<?> profiles) {
+            List<Map<String, String>> result = new ArrayList<>();
+            for (Object profile : profiles) {
+                if (profile instanceof Map<?, ?> map) {
+                    Object modelValue = map.get("model");
+                    Object commandValue = map.get("command");
+                    if (modelValue instanceof String model && !model.isBlank() && !"*".equals(model.trim())
+                            && commandValue instanceof String command
+                            && GT06_COLLECTION_COMMANDS.contains(command)) {
+                        result.add(Map.of("model", model.trim(), "command", command));
+                    }
+                }
+            }
+            return result;
+        }
+        // Do not assume that every GT06-compatible model accepts the same command.
+        // Administrators must explicitly enable a query command for each exact model.
+        return List.of();
+    }
 
     private List<String> getAvailableDataCollectionProtocols() throws StorageException {
         return storage.getObjects(ProtocolSettings.class, new Request(
@@ -398,7 +520,8 @@ public class ServerResource extends BaseResource {
         return Map.of(
                 "enabled", server.getBoolean("dataCollection.enabled"),
                 "intervalMinutes", server.getInteger("dataCollection.intervalMinutes", 5),
-                "protocols", getSelectedDataCollectionProtocols(server));
+                "protocols", getSelectedDataCollectionProtocols(server),
+                "gt06Profiles", getGt06Profiles(server));
     }
 
     @Path("data-collection")
@@ -441,14 +564,45 @@ public class ServerResource extends BaseResource {
             selectedProtocols = getSelectedDataCollectionProtocols(server);
         }
 
+        List<Map<String, String>> gt06Profiles = getGt06Profiles(server);
+        if (settings != null && settings.containsKey("gt06Profiles")) {
+            Object profilesValue = settings.get("gt06Profiles");
+            if (!(profilesValue instanceof Collection<?> requestedProfiles)) {
+                throw new BadRequestException("gt06Profiles must be an array");
+            }
+            List<Map<String, String>> validatedProfiles = new ArrayList<>();
+            Set<String> configuredModels = new HashSet<>();
+            for (Object profile : requestedProfiles) {
+                if (!(profile instanceof Map<?, ?> profileMap)
+                        || !(profileMap.get("model") instanceof String model)
+                        || model.isBlank()
+                        || "*".equals(model.trim())
+                        || !(profileMap.get("command") instanceof String command)
+                        || !GT06_COLLECTION_COMMANDS.contains(command)) {
+                    throw new BadRequestException("Each GT06 profile requires an exact device model and a supported GPRS query command");
+                }
+                String normalizedModel = model.trim().toUpperCase(java.util.Locale.ROOT);
+                if (!configuredModels.add(normalizedModel)) {
+                    throw new BadRequestException("Duplicate GT06 model profile: " + model.trim());
+                }
+                validatedProfiles.add(Map.of("model", model.trim(), "command", command));
+            }
+            gt06Profiles = validatedProfiles;
+        }
+
         server.set("dataCollection.enabled", enabled);
         server.set("dataCollection.intervalMinutes", intervalMinutes);
         server.getAttributes().put(DATA_COLLECTION_PROTOCOLS_ATTRIBUTE, selectedProtocols);
+        server.getAttributes().put(DATA_COLLECTION_GT06_PROFILES_ATTRIBUTE, gt06Profiles);
         storage.updateObject(server, new Request(
                 new Columns.Include("attributes"), new Condition.Equals("id", server.getId())));
         cacheManager.invalidateObject(true, Server.class, server.getId(), ObjectOperation.UPDATE);
         actionLogger.edit(request, getUserId(), server);
-        return Map.of("enabled", enabled, "intervalMinutes", intervalMinutes, "protocols", selectedProtocols);
+        return Map.of(
+                "enabled", enabled,
+                "intervalMinutes", intervalMinutes,
+                "protocols", selectedProtocols,
+                "gt06Profiles", gt06Profiles);
     }
 
     @Path("geocode")

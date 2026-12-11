@@ -39,11 +39,14 @@ import org.traccar.session.DeviceSession;
 
 import java.net.SocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.text.ParsePosition;
+import java.text.SimpleDateFormat;
 import java.util.Calendar;
 import java.util.Date;
 import java.util.Locale;
 import java.util.Set;
 import java.util.TimeZone;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class Gt06ProtocolDecoder extends BaseProtocolDecoder {
@@ -174,6 +177,23 @@ public class Gt06ProtocolDecoder extends BaseProtocolDecoder {
             .number("(dddd)-(dd)-(dd) +")        // date
             .number("(dd):(dd):(dd)")            // time
             .compile();
+
+    private static final Pattern COMMAND_LATITUDE = Pattern.compile(
+            "Lat\\s*:\\s*([NS])?\\s*([+-]?\\d+(?:\\.\\d+)?)(?:d(\\d+(?:\\.\\d+)?)m)?",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern COMMAND_LONGITUDE = Pattern.compile(
+            "Lon\\s*:?\\s*([EW])?\\s*([+-]?\\d+(?:\\.\\d+)?)(?:d(\\d+(?:\\.\\d+)?)m)?",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern COMMAND_COURSE = Pattern.compile(
+            "Course\\s*:\\s*(-?\\d+(?:\\.\\d+)?)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern COMMAND_SPEED = Pattern.compile(
+            "Speed\\s*:\\s*(-?\\d+(?:\\.\\d+)?)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern COMMAND_ALTITUDE = Pattern.compile(
+            "(?:Altitude|Alt)\\s*[:=]\\s*(-?\\d+(?:\\.\\d+)?)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern COMMAND_DATE_TIME = Pattern.compile(
+            "(?:DateTime|Date\\s*Time|Data\\s*Time)\\s*[:=]\\s*"
+                    + "(\\d{2,4}[-/]\\d{1,2}[-/]\\d{1,4})\\s+"
+                    + "(\\d{1,2}:\\d{2}:\\d{2})", Pattern.CASE_INSENSITIVE);
 
     private boolean isSupported(int type, String model) {
         return hasGps(type) || hasLbs(type) || hasStatus(type, model);
@@ -445,6 +465,102 @@ public class Gt06ProtocolDecoder extends BaseProtocolDecoder {
                 break;
             default:
                 break;
+        }
+    }
+
+    private static double parseCommandCoordinate(Matcher matcher) {
+        double degrees = Double.parseDouble(matcher.group(2));
+        if (matcher.group(3) != null) {
+            degrees += Double.parseDouble(matcher.group(3)) / 60.0;
+        }
+        String hemisphere = matcher.group(1);
+        if (hemisphere != null && (hemisphere.equalsIgnoreCase("S") || hemisphere.equalsIgnoreCase("W"))) {
+            degrees = -Math.abs(degrees);
+        } else if (hemisphere != null) {
+            degrees = Math.abs(degrees);
+        }
+        return degrees;
+    }
+
+    private static Date parseCommandDateTime(String date, String time, TimeZone timezone) {
+        String normalizedDate = date.replace('/', '-');
+        String[] formats;
+        if (normalizedDate.substring(0, Math.min(4, normalizedDate.length())).matches("\\d{4}")) {
+            formats = new String[] {"yyyy-MM-dd HH:mm:ss"};
+        } else if (normalizedDate.matches("\\d{1,2}-\\d{1,2}-\\d{4}")) {
+            formats = new String[] {"dd-MM-yyyy HH:mm:ss"};
+        } else {
+            formats = new String[] {"dd-MM-yy HH:mm:ss", "yy-MM-dd HH:mm:ss"};
+        }
+        for (String format : formats) {
+            SimpleDateFormat parser = new SimpleDateFormat(format, Locale.ROOT);
+            parser.setLenient(false);
+            parser.setTimeZone(timezone != null ? timezone : TimeZone.getDefault());
+            String value = normalizedDate + " " + time;
+            ParsePosition position = new ParsePosition(0);
+            Date result = parser.parse(value, position);
+            if (result != null && position.getIndex() == value.length()) {
+                return result;
+            }
+        }
+        return null;
+    }
+
+    private boolean decodeCommandLocation(Position position, String data, DeviceSession deviceSession) {
+        Matcher latitudeMatcher = COMMAND_LATITUDE.matcher(data);
+        Matcher longitudeMatcher = COMMAND_LONGITUDE.matcher(data);
+        if (!latitudeMatcher.find() || !longitudeMatcher.find()) {
+            return false;
+        }
+
+        try {
+            double latitude = parseCommandCoordinate(latitudeMatcher);
+            double longitude = parseCommandCoordinate(longitudeMatcher);
+            if (latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
+                return false;
+            }
+            position.setLatitude(latitude);
+            position.setLongitude(longitude);
+            position.setValid(true);
+            position.set("dataCollectionLocationReceived", true);
+
+            Matcher courseMatcher = COMMAND_COURSE.matcher(data);
+            if (courseMatcher.find()) {
+                position.setCourse(Double.parseDouble(courseMatcher.group(1)));
+                position.set("dataCollectionCourseReceived", true);
+            }
+
+            Matcher speedMatcher = COMMAND_SPEED.matcher(data);
+            if (speedMatcher.find()) {
+                position.setSpeed(UnitsConverter.knotsFromKph(Double.parseDouble(speedMatcher.group(1))));
+                position.set("dataCollectionSpeedReceived", true);
+            }
+
+            Matcher altitudeMatcher = COMMAND_ALTITUDE.matcher(data);
+            if (altitudeMatcher.find()) {
+                position.setAltitude(Double.parseDouble(altitudeMatcher.group(1)));
+                position.set("dataCollectionAltitudeReceived", true);
+            }
+
+            Matcher dateTimeMatcher = COMMAND_DATE_TIME.matcher(data);
+            if (dateTimeMatcher.find()) {
+                Date deviceTime = parseCommandDateTime(
+                        dateTimeMatcher.group(1), dateTimeMatcher.group(2),
+                        (TimeZone) deviceSession.get(DeviceSession.KEY_TIMEZONE));
+                if (deviceTime != null) {
+                    position.setTime(deviceTime);
+                    position.set("dataCollectionFixTimeReceived", true);
+                }
+            }
+            // A fixTime is required for storage and filtering. If the device did not
+            // include its fix timestamp, use server receive time internally, but do
+            // not expose it as a device-reported fix time in the collection report.
+            if (position.getFixTime() == null) {
+                position.setTime(position.getServerTime());
+            }
+            return true;
+        } catch (IllegalArgumentException error) {
+            return false;
         }
     }
 
@@ -804,17 +920,27 @@ public class Gt06ProtocolDecoder extends BaseProtocolDecoder {
 
         } else if (type == MSG_STRING) {
 
-            getLastLocation(position, null);
-
             int commandLength = buf.readUnsignedByte();
 
             if (commandLength > 0) {
-                buf.readUnsignedInt(); // server flag (reserved)
-                String data = buf.readSlice(commandLength - 4).toString(StandardCharsets.US_ASCII);
+                long serverFlag = buf.readUnsignedInt();
+                String data = buf.readSlice(commandLength - 4).toString(StandardCharsets.US_ASCII).trim();
+                if (serverFlag > 0) {
+                    position.set("dataCollectionRequestId", serverFlag);
+                    position.set("dataCollectionCommandResponse", true);
+                }
                 if (data.startsWith("<ICCID:")) {
                     position.set(Position.KEY_ICCID, data.substring(7, 27));
+                    getLastLocation(position, null);
+                    position.setValid(false);
+                    position.setTime(position.getServerTime());
                 } else {
                     position.set(Position.KEY_RESULT, data);
+                    if (!decodeCommandLocation(position, data, deviceSession)) {
+                        getLastLocation(position, null);
+                        position.setValid(false);
+                        position.setTime(position.getServerTime());
+                    }
                 }
             }
 
@@ -853,6 +979,10 @@ public class Gt06ProtocolDecoder extends BaseProtocolDecoder {
         } else if (type == MSG_STATUS && buf.readableBytes() == 22) {
 
             getLastLocation(position, null);
+            position.set(Position.KEY_TYPE, type);
+            position.set("dataCollectionStatusSample", true);
+            position.setValid(false);
+            position.setTime(position.getServerTime());
 
             buf.readUnsignedByte(); // information content
             buf.readUnsignedShort(); // satellites
@@ -910,6 +1040,14 @@ public class Gt06ProtocolDecoder extends BaseProtocolDecoder {
             }
 
             position.set(Position.KEY_TYPE, type);
+            if (type == MSG_STATUS) {
+                // Heartbeat packets carry status telemetry, not a GPS fix. Store them
+                // separately with receive time so their ACC/GSM/power fields can be
+                // linked to a collection request without reusing stale coordinates.
+                position.set("dataCollectionStatusSample", true);
+                position.setValid(false);
+                position.setTime(position.getServerTime());
+            }
 
             if (type == MSG_GPS_LBS_1 && "QH302R".equals(model)) {
                 buf.skipBytes(8); // imei
@@ -982,12 +1120,16 @@ public class Gt06ProtocolDecoder extends BaseProtocolDecoder {
                         if (modelNT && (type == MSG_GPS_LBS_2 || type == MSG_GPS_LBS_DRIVER)) {
                             position.set(Position.KEY_BATTERY, battery / 10.0);
                         } else if (battery <= 6) {
-                            position.set(Position.KEY_BATTERY_LEVEL, battery * 100 / 6);
-                        } else if (battery <= 100) {
-                            position.set(Position.KEY_BATTERY_LEVEL, battery);
+                            // GT06 reports voltage/power status as a 0..6 category,
+                            // not as a battery percentage.
+                            position.set("powerLevel", battery);
                         }
                     }
-                    position.set(Position.KEY_RSSI, buf.readUnsignedByte());
+                    int signal = buf.readUnsignedByte();
+                    position.set(Position.KEY_RSSI, signal);
+                    if (signal <= 4) {
+                        position.set("gsmSignalLevel", signal);
+                    }
                     if (type == MSG_STATUS && modelLW) {
                         position.set(Position.KEY_POWER, BitUtil.to(buf.readUnsignedShort(), 12) / 10.0);
                     } else {
@@ -1210,26 +1352,37 @@ public class Gt06ProtocolDecoder extends BaseProtocolDecoder {
 
         } else if (type == MSG_STRING_INFO) {
 
-            buf.readUnsignedInt(); // server flag
+            long serverFlag = buf.readUnsignedInt();
             String data;
             if (buf.readUnsignedByte() == 1) {
-                data = buf.readSlice(buf.readableBytes() - 6).toString(StandardCharsets.US_ASCII);
+                data = buf.readSlice(buf.readableBytes() - 6).toString(StandardCharsets.US_ASCII).trim();
             } else {
-                data = buf.readSlice(buf.readableBytes() - 6).toString(StandardCharsets.UTF_16BE);
+                data = buf.readSlice(buf.readableBytes() - 6).toString(StandardCharsets.UTF_16BE).trim();
             }
 
-            Parser parser = new Parser(PATTERN_LOCATION, data);
-
-            if (parser.matches()) {
-                position.setValid(true);
-                position.setLatitude(parser.nextCoordinate(Parser.CoordinateFormat.HEM_DEG));
-                position.setLongitude(parser.nextCoordinate(Parser.CoordinateFormat.HEM_DEG));
-                position.setCourse(parser.nextDouble());
-                position.setSpeed(parser.nextDouble());
-                position.setTime(parser.nextDateTime(Parser.DateTimeFormat.YMD_HMS));
-            } else {
-                getLastLocation(position, null);
-                position.set(Position.KEY_RESULT, data);
+            if (serverFlag > 0) {
+                position.set("dataCollectionRequestId", serverFlag);
+                position.set("dataCollectionCommandResponse", true);
+            }
+            position.set(Position.KEY_RESULT, data);
+            if (!decodeCommandLocation(position, data, deviceSession)) {
+                Parser parser = new Parser(PATTERN_LOCATION, data);
+                if (parser.matches()) {
+                    position.setValid(true);
+                    position.setLatitude(parser.nextCoordinate(Parser.CoordinateFormat.HEM_DEG));
+                    position.setLongitude(parser.nextCoordinate(Parser.CoordinateFormat.HEM_DEG));
+                    position.setCourse(parser.nextDouble());
+                    position.setSpeed(UnitsConverter.knotsFromKph(parser.nextDouble()));
+                    position.setTime(parser.nextDateTime(Parser.DateTimeFormat.YMD_HMS));
+                    position.set("dataCollectionFixTimeReceived", true);
+                    position.set("dataCollectionLocationReceived", true);
+                    position.set("dataCollectionCourseReceived", true);
+                    position.set("dataCollectionSpeedReceived", true);
+                } else {
+                    getLastLocation(position, null);
+                    position.setValid(false);
+                    position.setTime(position.getServerTime());
+                }
             }
 
             return position;

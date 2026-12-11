@@ -44,6 +44,36 @@ public class DataCollectionRequest extends BaseModel {
         this.requestedAt = requestedAt;
     }
 
+    private String protocol;
+
+    public String getProtocol() {
+        return protocol;
+    }
+
+    public void setProtocol(String protocol) {
+        this.protocol = protocol;
+    }
+
+    private String deviceModel;
+
+    public String getDeviceModel() {
+        return deviceModel;
+    }
+
+    public void setDeviceModel(String deviceModel) {
+        this.deviceModel = deviceModel;
+    }
+
+    private String command;
+
+    public String getCommand() {
+        return command;
+    }
+
+    public void setCommand(String command) {
+        this.command = command;
+    }
+
     private boolean sent;
 
     public boolean getSent() {
@@ -72,6 +102,36 @@ public class DataCollectionRequest extends BaseModel {
 
     public void setResponded(boolean responded) {
         this.responded = responded;
+    }
+
+    private boolean locationReceived;
+
+    public boolean getLocationReceived() {
+        return locationReceived;
+    }
+
+    public void setLocationReceived(boolean locationReceived) {
+        this.locationReceived = locationReceived;
+    }
+
+    private boolean statusReceived;
+
+    public boolean getStatusReceived() {
+        return statusReceived;
+    }
+
+    public void setStatusReceived(boolean statusReceived) {
+        this.statusReceived = statusReceived;
+    }
+
+    private long statusPositionId;
+
+    public long getStatusPositionId() {
+        return statusPositionId;
+    }
+
+    public void setStatusPositionId(long statusPositionId) {
+        this.statusPositionId = statusPositionId;
     }
 
     private Date responseAt;

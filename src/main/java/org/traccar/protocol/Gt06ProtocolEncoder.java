@@ -23,6 +23,7 @@ import org.traccar.config.Keys;
 import org.traccar.helper.Checksum;
 import org.traccar.helper.model.AttributeUtil;
 import org.traccar.model.Command;
+import org.traccar.model.DataCollectionRequest;
 
 import java.nio.charset.StandardCharsets;
 
@@ -33,6 +34,10 @@ public class Gt06ProtocolEncoder extends BaseProtocolEncoder {
     }
 
     private ByteBuf encodeContent(long deviceId, String content) {
+        return encodeContent(deviceId, content, 0);
+    }
+
+    private ByteBuf encodeContent(long deviceId, String content, long serverFlag) {
 
         boolean language = AttributeUtil.lookup(
                 getCacheManager(), Keys.PROTOCOL_LANGUAGE.withPrefix(getProtocolName()), deviceId);
@@ -47,7 +52,9 @@ public class Gt06ProtocolEncoder extends BaseProtocolEncoder {
         buf.writeByte(Gt06ProtocolDecoder.MSG_COMMAND_0);
 
         buf.writeByte(4 + content.length()); // command length
-        buf.writeInt(0);
+        // GT06 terminals echo the 4-byte server flag in their 0x15 command response.
+        // Automatic data collection uses it to correlate a response with its request.
+        buf.writeInt((int) (serverFlag & 0xffffffffL));
         buf.writeBytes(content.getBytes(StandardCharsets.US_ASCII)); // command
 
         if (language) {
@@ -93,7 +100,9 @@ public class Gt06ProtocolEncoder extends BaseProtocolEncoder {
                     return encodeContent(command.getDeviceId(), "Relay,0#");
                 }
             case Command.TYPE_CUSTOM:
-                return encodeContent(command.getDeviceId(), command.getString(Command.KEY_DATA));
+                return encodeContent(
+                        command.getDeviceId(), command.getString(Command.KEY_DATA),
+                        command.getLong(DataCollectionRequest.REQUEST_ID_ATTRIBUTE));
             default:
                 return null;
         }

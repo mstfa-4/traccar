@@ -204,6 +204,13 @@ public class FilterHandler extends BasePositionHandler {
 
     protected boolean filter(Position position) {
 
+        // A GT06 heartbeat is a status telemetry sample, not a new GPS fix. Keep it
+        // available for data collection even when GPS-position filters would reject it.
+        if (position.getBoolean("dataCollectionStatusSample")
+                || position.getBoolean("dataCollectionCommandResponse")) {
+            return false;
+        }
+
         List<String> filterTypes = new LinkedList<>();
 
         // filter out invalid data
