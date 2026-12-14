@@ -28,8 +28,16 @@ How to diagnose
    /tmp/traccar-manual-backup-14495598459597921415.log). The first line states
    the exact reason:
 
+   - "sudo: I'm sorry traccar. I'm afraid I can't do that." -> the user is not
+     in sudoers at all: /etc/sudoers.d/traccar-backup is missing, or it is
+     ignored because of wrong owner/mode (must be root:root and 0440).
+     This message is the sudo-rs wording (default on Ubuntu 25.10+/26.04).
    - "sudo: a password is required" or
      "user ... is not allowed to execute ..."  -> missing or wrong sudoers rule
+   - "unknown setting: 'requiretty'" on every sudo call -> an old-style
+     "Defaults!traccar !requiretty" line is present in a sudoers file;
+     sudo-rs does not know that setting. Remove the line (it is not needed:
+     requiretty is off by default on sudo-rs and on modern classic sudo).
    - "sudo: sorry, you must have a tty to run sudo" -> requiretty is enabled
    - "flock: command not found" -> util-linux is missing (unlikely)
    - "Permission denied" -> check /var/backups/traccar ownership
@@ -55,10 +63,14 @@ Fix for the common case (missing sudoers rule)
 
 4. Retry the manual backup in the UI. No service restart is required.
 
-The required rule is equivalent to:
+The required rule is equivalent to (a bare command path in sudoers allows the
+command with any arguments - this is also the sudo-rs semantics):
 
     <service-user> ALL=(root) NOPASSWD: /usr/local/bin/traccar-backup.sh
-    Defaults!<service-user> !requiretty
+
+Do NOT add a "Defaults!... !requiretty" line on Ubuntu 25.10+/26.04 (sudo-rs):
+it is rejected as an unknown setting and it is unnecessary on every modern
+system (classic sudo also defaults requiretty to off).
 
 Note: with the updated BackupResource the error message returned by the API
 now contains the exit code and the launcher output (e.g. "sudo: a password is
