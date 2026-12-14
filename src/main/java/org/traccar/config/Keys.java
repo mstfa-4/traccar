@@ -1799,6 +1799,19 @@ public final class Keys {
             false);
 
     /**
+     * Performance report: minimum distance (in meters) travelled between two
+     * consecutive positions for the interval to be classified as "moving".
+     * Many trackers (e.g. heavy machinery wired without a speed signal)
+     * always report zero speed and no motion attribute, so real movement can
+     * only be detected from the position delta. Default is 50 meters, which
+     * filters out ordinary GPS noise while catching genuine relocations.
+     */
+    public static final ConfigKey<Long> REPORT_PERFORMANCE_MINIMAL_MOTION_DISTANCE = new LongConfigKey(
+            "report.performance.minimalMotionDistance",
+            List.of(KeyType.CONFIG, KeyType.DEVICE),
+            50L);
+
+    /**
      * Ignore odometer value reported by the device and use server-calculated total distance instead. This is useful
      * if device reports invalid or zero odometer values.
      */

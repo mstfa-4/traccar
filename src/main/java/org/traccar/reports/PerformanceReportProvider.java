@@ -19,6 +19,7 @@ import org.jxls.util.JxlsHelper;
 import org.traccar.api.security.PermissionsService;
 import org.traccar.config.Config;
 import org.traccar.config.Keys;
+import org.traccar.helper.DistanceCalculator;
 import org.traccar.helper.UnitsConverter;
 import org.traccar.helper.model.AttributeUtil;
 import org.traccar.helper.model.DeviceUtil;
@@ -58,12 +59,20 @@ import java.util.Map;
  * - gap longer than the no-data threshold (attribute report.trip.minimalNoDataDuration,
  *   one hour by default), including the time before the first and after the last
  *   received position, is counted as "no data";
- * - when the device kept reporting and its position carries the ignition
- *   attribute set to false, the interval is counted as "stop" (device powered
- *   but switched off);
- * - otherwise the device is considered "on" and the interval is counted as
- *   "moving" when motion is detected (motion attribute or positive speed) and
- *   as "idle" when the device is stationary.
+ * - when the device kept reporting and real motion is detected during the
+ *   interval, it is counted as "moving". Motion is detected from any of:
+ *   speed above the motion speed threshold (event.motion.speedThreshold), an
+ *   explicit motion attribute, or the distance travelled since the previous
+ *   position (the per-position distance attribute, or the geometric distance
+ *   between the two fixes) above report.performance.minimalMotionDistance
+ *   (50 meters by default). Motion takes precedence over the ignition state,
+ *   so a machine that is relocated with the ignition off (e.g. transported on
+ *   a trailer) still counts as moving;
+ * - otherwise, when the device kept reporting and its position carries the
+ *   ignition attribute set to false, the interval is counted as "stop" (device
+ *   powered but switched off);
+ * - the remaining intervals (device reporting, no motion, ignition on or
+ *   unknown) are counted as "idle".
  */
 public class PerformanceReportProvider {
 
@@ -81,8 +90,36 @@ public class PerformanceReportProvider {
         this.storage = storage;
     }
 
-    private boolean isMoving(Position position) {
-        return position.getBoolean(Position.KEY_MOTION) || position.getSpeed() > 0;
+    /**
+     * Detects real motion for the interval between the previous and the
+     * current position. Many devices (e.g. heavy machinery trackers wired
+     * without a speed signal) always report zero speed and never send a motion
+     * attribute, so movement has to be derived from position deltas:
+     * - the speed reported with the previous position, above the motion
+     *   threshold (event.motion.speedThreshold);
+     * - an explicit motion attribute on the previous position;
+     * - the distance travelled since the position before the previous one
+     *   (the per-position "distance" attribute maintained by DistanceHandler);
+     * - the geometric displacement between the two fixes of this interval.
+     *   GPS trackers with static navigation often freeze their coordinates
+     *   while relocating (e.g. a machine transported on a trailer with the
+     *   ignition off) and then jump, so the displacement between the endpoints
+     *   of the interval is checked in addition to the previous position's own
+     *   distance attribute.
+     */
+    private boolean isMoving(Position previous, Position current, double speedThreshold, double distanceThreshold) {
+        if (previous.getSpeed() > speedThreshold) {
+            return true;
+        }
+        if (previous.hasAttribute(Position.KEY_MOTION) && previous.getBoolean(Position.KEY_MOTION)) {
+            return true;
+        }
+        if (previous.hasAttribute(Position.KEY_DISTANCE)
+                && previous.getDouble(Position.KEY_DISTANCE) > distanceThreshold) {
+            return true;
+        }
+        return previous.getValid() && current.getValid()
+                && DistanceCalculator.distance(previous, current) > distanceThreshold;
     }
 
     private PerformanceReportItem calculateDeviceResult(
@@ -96,10 +133,13 @@ public class PerformanceReportProvider {
         result.setStartTime(from);
         result.setEndTime(to);
 
-        TripsConfig tripsConfig = new TripsConfig(
-                new AttributeUtil.StorageProvider(config, storage, permissionsService, device));
+        var attributeProvider = new AttributeUtil.StorageProvider(config, storage, permissionsService, device);
+        TripsConfig tripsConfig = new TripsConfig(attributeProvider);
         long noDataThreshold = tripsConfig.getMinimalNoDataDuration();
         boolean ignoreOdometer = tripsConfig.getIgnoreOdometer();
+        double speedThreshold = AttributeUtil.lookup(attributeProvider, Keys.EVENT_MOTION_SPEED_THRESHOLD);
+        double motionDistance = AttributeUtil.lookup(
+                attributeProvider, Keys.REPORT_PERFORMANCE_MINIMAL_MOTION_DISTANCE).doubleValue();
 
         Position first = null;
         Position previous = null;
@@ -117,12 +157,15 @@ public class PerformanceReportProvider {
                     } else if (interval > noDataThreshold) {
                         // No data received during the whole gap.
                         result.setNoDataDuration(result.getNoDataDuration() + interval);
+                    } else if (isMoving(previous, position, speedThreshold, motionDistance)) {
+                        // Real movement wins over the ignition state, so a
+                        // machine relocated with the ignition off (e.g. on a
+                        // trailer) still counts as moving.
+                        result.setMovingDuration(result.getMovingDuration() + interval);
                     } else if (previous.hasAttribute(Position.KEY_IGNITION)
                             && !previous.getBoolean(Position.KEY_IGNITION)) {
                         // Device kept reporting, but ignition was off.
                         result.setStopDuration(result.getStopDuration() + interval);
-                    } else if (isMoving(previous)) {
-                        result.setMovingDuration(result.getMovingDuration() + interval);
                     } else {
                         result.setIdleDuration(result.getIdleDuration() + interval);
                     }
@@ -146,9 +189,13 @@ public class PerformanceReportProvider {
 
         if (first != null && previous != null) {
             result.setDistance(Math.max(0, PositionUtil.calculateDistance(first, previous, !ignoreOdometer)));
-            if (result.getMovingDuration() > 0) {
-                double movingSeconds = result.getMovingDuration() / 1000.0;
-                result.setAverageSpeed(UnitsConverter.knotsFromMps(result.getDistance() / movingSeconds));
+            // Average speed over the whole powered-on time (moving + idle).
+            // Deriving it from the moving time alone would overstate the
+            // value whenever the GPS buffers positions and reports them in a
+            // burst (short moving time for the same distance).
+            if (result.getPowerOnDuration() > 0) {
+                double poweredSeconds = result.getPowerOnDuration() / 1000.0;
+                result.setAverageSpeed(UnitsConverter.knotsFromMps(result.getDistance() / poweredSeconds));
             }
         }
 

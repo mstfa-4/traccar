@@ -31,6 +31,7 @@ import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.StreamingOutput;
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -84,6 +85,24 @@ public class BackupResource extends BaseResource {
 
     private boolean isProcessAlive(long pid) {
         return pid > 0 && ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false);
+    }
+
+    /**
+     * Best-effort excerpt of the launcher output. "sudo -n" writes the real
+     * failure reason (e.g. "a password is required") here, which is far more
+     * helpful for the administrator than the generic message alone.
+     */
+    private String readLogExcerpt(File log, int maxCharacters) {
+        try {
+            String value = Files.readString(log.toPath(), StandardCharsets.UTF_8);
+            value = value.strip();
+            if (value.length() > maxCharacters) {
+                value = value.substring(0, maxCharacters) + "…";
+            }
+            return value;
+        } catch (IOException error) {
+            return "(unable to read " + log + ")";
+        }
     }
 
     private Map<String, Object> readProgress() throws IOException {
@@ -180,9 +199,22 @@ public class BackupResource extends BaseResource {
             return Response.status(Response.Status.ACCEPTED).entity(current).build();
         }
 
+        boolean runningAsRoot = "root".equals(System.getProperty("user.name"));
         List<String> command = new ArrayList<>();
-        if (!"root".equals(System.getProperty("user.name"))) {
-            command.add("sudo");
+        if (!runningAsRoot) {
+            File sudo = new File("/usr/bin/sudo");
+            if (!sudo.isFile()) {
+                sudo = new File("/bin/sudo");
+            }
+            if (!sudo.isFile()) {
+                throw new WebApplicationException(
+                        "The sudo command is not installed on the server, but the Traccar "
+                                + "service runs as the non-root user '" + System.getProperty("user.name")
+                                + "'. Install sudo and add the backup sudoers rule (see "
+                                + "setup/traccar-backup-sudoers in the server repository).",
+                        Response.Status.INTERNAL_SERVER_ERROR);
+            }
+            command.add(sudo.getAbsolutePath());
             command.add("-n");
         }
         command.add(script.getAbsolutePath());
@@ -206,13 +238,24 @@ public class BackupResource extends BaseResource {
         // Detect a missing sudoers permission or another immediate launcher
         // failure instead of leaving the UI showing a stale previous status.
         try {
-            if (process.waitFor(250, TimeUnit.MILLISECONDS) && process.exitValue() != 0) {
+            if (process.waitFor(1500, TimeUnit.MILLISECONDS) && process.exitValue() != 0) {
                 Map<String, Object> active = readProgress();
                 long activePid = parseLong(String.valueOf(active.get("pid")));
                 if (!"running".equals(active.get("status")) || !isProcessAlive(activePid)) {
-                    throw new WebApplicationException(
-                            "Backup script could not be started. Check sudoers and " + launchLog + ".",
-                            Response.Status.INTERNAL_SERVER_ERROR);
+                    String reason = readLogExcerpt(launchLog, 2000);
+                    String sudoersHint = String.format(
+                            "Backup script could not be started (exit code %d). "
+                                    + "Launcher output: %s. Check %s. If the Traccar service runs as "
+                                    + "a non-root user, add the file from setup/traccar-backup-sudoers "
+                                    + "to /etc/sudoers.d (e.g. '%s ALL=(root) NOPASSWD: %s' plus "
+                                    + "'Defaults!%s !requiretty').",
+                            process.exitValue(),
+                            reason.isBlank() ? "(no output)" : reason,
+                            launchLog,
+                            System.getProperty("user.name"),
+                            script.getAbsolutePath(),
+                            System.getProperty("user.name"));
+                    throw new WebApplicationException(sudoersHint, Response.Status.INTERNAL_SERVER_ERROR);
                 }
                 return Response.status(Response.Status.ACCEPTED).entity(active).build();
             }
@@ -221,6 +264,10 @@ public class BackupResource extends BaseResource {
             throw new WebApplicationException("Interrupted while starting backup",
                     Response.Status.INTERNAL_SERVER_ERROR);
         }
+
+        // The launcher survived the initial window; the script writes its own
+        // progress file, so the temporary diagnostic log can be removed.
+        launchLog.delete();
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("status", "starting");

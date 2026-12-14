@@ -1,0 +1,25 @@
+# Sudo rules for the manual backup API (POST /api/backups/run).
+#
+# The Traccar web service runs as a non-root user, while the backup script
+# /usr/local/bin/traccar-backup.sh needs root privileges (systemctl stop/start,
+# tar of /opt/traccar, pg_dump as the postgres user). This file allows the
+# service user to run exactly that script without a password.
+#
+# INSTALLATION (run as root on the server):
+#   1. Find the user that runs the traccar service:
+#        systemctl show traccar -p User
+#      (empty output means the service runs as root and this file is not
+#      needed at all)
+#   2. If it is not "traccar", replace every "traccar" below with that user.
+#   3. Install the file with safe permissions:
+#        install -o root -g root -m 0440 traccar-backup-sudoers /etc/sudoers.d/traccar-backup
+#   4. Validate the sudoers syntax (must print "parsed OK"):
+#        visudo -c -f /etc/sudoers.d/traccar-backup
+#   5. No service restart is required; retry the manual backup in the UI.
+
+traccar ALL=(root) NOPASSWD: /usr/local/bin/traccar-backup.sh
+
+# Old sudo builds (CentOS 7 and some hardened setups) refuse to run without a
+# terminal. A systemd service has no TTY, so explicitly disable requiretty for
+# this user. Harmless on modern distributions.
+Defaults!traccar !requiretty
