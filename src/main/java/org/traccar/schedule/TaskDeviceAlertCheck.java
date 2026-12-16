@@ -25,6 +25,7 @@ import org.traccar.model.User;
 import org.traccar.storage.Storage;
 import org.traccar.storage.StorageException;
 import org.traccar.storage.query.Columns;
+import org.traccar.storage.query.Condition;
 import org.traccar.storage.query.Request;
 
 import jakarta.inject.Inject;
@@ -71,6 +72,17 @@ public class TaskDeviceAlertCheck extends SingleScheduleTask {
      */
     public static final long OFFLINE_THRESHOLD_MS = TimeUnit.HOURS.toMillis(24);
 
+    /*
+     * پاک‌سازی خودکار تاریخچه‌ی قدیمی: جدول اعلان‌ها با گذر زمان بی‌اندازه
+     * رشد می‌کرد (هر دستگاه آفلاین × هر کاربر × هر ۲۴ ساعت) و هر اجرای این
+     * وظیفه کل جدول را می‌خواند؛ نتیجه‌اش کند شدن تدریجی سرور بود.
+     * اکنون فقط اعلان‌های «مرتبط با تصمیم امروز» خوانده می‌شوند و ردیف‌های
+     * خوانده‌شده‌ی قدیمی‌تر از ۹۰ روز به‌صورت دوره‌ای حذف می‌شوند.
+     */
+    private static final long READ_ALERTS_RETENTION_DAYS = 90;
+    private static final long READ_ALERTS_CLEANUP_PERIOD_DAYS = 1;
+    private long lastCleanupTime;
+
     private final Storage storage;
 
     @Inject
@@ -87,6 +99,8 @@ public class TaskDeviceAlertCheck extends SingleScheduleTask {
     public void run() {
         try {
             long currentTime = System.currentTimeMillis();
+
+            cleanupOldReadAlerts(currentTime);
 
             List<Device> devices = storage.getObjects(Device.class, new Request(new Columns.All()));
             List<User> users = storage.getObjects(User.class, new Request(new Columns.All()));
@@ -115,9 +129,18 @@ public class TaskDeviceAlertCheck extends SingleScheduleTask {
             /*
              * آخرین زمان صدور اعلان برای هر جفت (کاربر، دستگاه)؛ برای تصمیم
              * درباره تکرار اعلان پس از 24 ساعت استفاده می‌شود.
+             *
+             * بهینه‌سازی: پیش از این کل جدول اعلان‌ها (حتی ردیف‌های سال‌ها
+             * پیش) در هر اجرای ۱۵ دقیقه‌ای بارگذاری می‌شد؛ برای تصمیم تکرار
+             * فقط اعلان‌های ۲۴ ساعت اخیر به‌همراه حاشیه‌ی یک دوره‌ی بررسی
+             * کافی است — کوئری از طریق ایندکس (userid, readstatus) و
+             * (deviceid, creationtime) پاسخ داده می‌شود.
              */
             Map<Long, Map<Long, Date>> latestAlerts = new HashMap<>();
-            for (DeviceAlert alert : storage.getObjects(DeviceAlert.class, new Request(new Columns.All()))) {
+            Date relevantSince = new Date(
+                    currentTime - OFFLINE_THRESHOLD_MS - TimeUnit.MINUTES.toMillis(CHECK_PERIOD_MINUTES));
+            for (DeviceAlert alert : storage.getObjects(DeviceAlert.class, new Request(
+                    new Columns.All(), new Condition.Compare("creationTime", ">=", relevantSince)))) {
                 Map<Long, Date> deviceAlerts =
                         latestAlerts.computeIfAbsent(alert.getUserId(), key -> new HashMap<>());
                 Date creationTime = alert.getCreationTime();
@@ -184,6 +207,26 @@ public class TaskDeviceAlertCheck extends SingleScheduleTask {
             }
         } catch (StorageException e) {
             LOGGER.warn("Database error", e);
+        }
+    }
+
+    /*
+     * حذف دوره‌ای اعلان‌های خوانده‌شده‌ی قدیمی‌تر از دوره نگهداری (۹۰ روز).
+     * اعلان‌های خوانده‌نشده حذف نمی‌شوند تا چیزی از قلم نیفتد.
+     */
+    private void cleanupOldReadAlerts(long currentTime) {
+        long cleanupIntervalMs = TimeUnit.DAYS.toMillis(READ_ALERTS_CLEANUP_PERIOD_DAYS);
+        if (lastCleanupTime > 0 && currentTime - lastCleanupTime < cleanupIntervalMs) {
+            return;
+        }
+        lastCleanupTime = currentTime;
+        try {
+            Date cutoff = new Date(currentTime - TimeUnit.DAYS.toMillis(READ_ALERTS_RETENTION_DAYS));
+            storage.removeObject(DeviceAlert.class, new Request(new Condition.And(
+                    new Condition.Compare("creationTime", "<", cutoff),
+                    new Condition.Equals("readStatus", true))));
+        } catch (StorageException e) {
+            LOGGER.warn("Failed to clean up old device alerts", e);
         }
     }
 

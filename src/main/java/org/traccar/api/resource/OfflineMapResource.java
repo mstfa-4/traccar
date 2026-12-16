@@ -17,6 +17,7 @@ import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.HeaderParam;
 import jakarta.ws.rs.POST;
+import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
@@ -29,6 +30,8 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
@@ -150,6 +153,109 @@ public class OfflineMapResource extends BaseResource {
             Files.deleteIfExists(temporary);
         }
         return Response.ok(Map.of("name", safe, "size", Files.size(target))).build();
+    }
+
+    /*
+     * بارگذاری قطعه‌ای (chunked) برای فایل‌های بزرگ PMTiles:
+     *
+     * در استقرارهای پشت پراکسی معکوس (مثل nginx) محدودیت اندازه‌ی بدنه‌ی
+     * درخواست (client_max_body_size) باعث می‌شود بارگذاری یکجای فایل‌های
+     * بزرگ نقشه با خطای HTTP 413 رد شود. با این نقاط پایانی، مرورگر فایل را
+     * به قطعات کوچک می‌شکافد و هر قطعه را جداگانه ارسال می‌کند:
+     *
+     *   POST api/offline-maps/{name}/chunk?offset=N   → نوشتن یک قطعه در موقعیت N
+     *   POST api/offline-maps/{name}/complete?size=M   → نهایی‌سازی و اعتبارسنجی اندازه
+     *   DELETE api/offline-maps/{name}/upload           → لغو و حذف فایل ناقص
+     *
+     * هر قطعه اندازه‌ای بسیار کوچک‌تر از محدودیت‌های معمول پراکسی دارد؛ بنابراین
+     * بارگذاری مستقل از تنظیم client_max_body_size کار می‌کند.
+     */
+    private java.nio.file.Path partialFile(String safe) {
+        return root().resolve(".upload-" + safe + ".part").normalize();
+    }
+
+    private Response chunkResponse(String safe) throws Exception {
+        return Response.ok(Map.of(
+                "name", safe,
+                "received", Files.exists(partialFile(safe)) ? Files.size(partialFile(safe)) : 0L)).build();
+    }
+
+    @POST
+    @Path("{filename}/chunk")
+    @Consumes(MediaType.APPLICATION_OCTET_STREAM)
+    public Response uploadChunk(
+            @PathParam("filename") String filename,
+            @QueryParam("offset") long offset,
+            InputStream input) throws Exception {
+        checkAdministrator();
+        String safe = safeName(filename);
+        if (!safe.toLowerCase(Locale.ROOT).endsWith(".pmtiles")) {
+            throw new IllegalArgumentException("Chunked upload is only supported for .pmtiles files");
+        }
+        if (offset < 0) {
+            throw new IllegalArgumentException("Chunk offset must not be negative");
+        }
+        Files.createDirectories(root());
+        java.nio.file.Path partial = partialFile(safe);
+        if (offset == 0) {
+            Files.deleteIfExists(partial);
+        }
+        long currentSize = Files.exists(partial) ? Files.size(partial) : 0;
+        if (offset != currentSize) {
+            throw new IllegalArgumentException(
+                    "Chunk offset " + offset + " does not match already received " + currentSize + " bytes");
+        }
+        try (InputStream source = input;
+                var output = java.nio.channels.FileChannel.open(partial,
+                        StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.READ)) {
+            output.position(offset);
+            var buffer = ByteBuffer.allocate(128 * 1024);
+            int read;
+            while ((read = source.read(buffer.array())) >= 0) {
+                if (read > 0) {
+                    buffer.limit(read);
+                    output.write(buffer);
+                    buffer.clear();
+                }
+            }
+        }
+        return chunkResponse(safe);
+    }
+
+    @POST
+    @Path("{filename}/complete")
+    public Response completeChunkedUpload(
+            @PathParam("filename") String filename,
+            @QueryParam("size") long expectedSize) throws Exception {
+        checkAdministrator();
+        String safe = safeName(filename);
+        if (!safe.toLowerCase(Locale.ROOT).endsWith(".pmtiles")) {
+            throw new IllegalArgumentException("Chunked upload is only supported for .pmtiles files");
+        }
+        java.nio.file.Path partial = partialFile(safe);
+        if (!Files.isRegularFile(partial) || Files.size(partial) == 0) {
+            throw new IllegalArgumentException("No uploaded data found for " + safe);
+        }
+        if (expectedSize > 0 && Files.size(partial) != expectedSize) {
+            throw new IllegalArgumentException("Uploaded size " + Files.size(partial)
+                    + " does not match expected " + expectedSize + " bytes");
+        }
+        java.nio.file.Path target = file(safe);
+        try {
+            Files.move(partial, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException exception) {
+            Files.move(partial, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+        return Response.ok(Map.of("name", safe, "size", Files.size(target))).build();
+    }
+
+    @DELETE
+    @Path("{filename}/upload")
+    public Response cancelChunkedUpload(@PathParam("filename") String filename) throws Exception {
+        checkAdministrator();
+        String safe = safeName(filename);
+        Files.deleteIfExists(partialFile(safe));
+        return Response.noContent().build();
     }
 
     @POST
