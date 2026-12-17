@@ -91,13 +91,19 @@ public class PerformanceReportProvider {
     }
 
     /**
-     * Detects real motion for the interval between the previous and the
-     * current position. Many devices (e.g. heavy machinery trackers wired
-     * without a speed signal) always report zero speed and never send a motion
-     * attribute, so movement has to be derived from position deltas:
-     * - the speed reported with the previous position, above the motion
-     *   threshold (event.motion.speedThreshold);
-     * - an explicit motion attribute on the previous position;
+     * Detects real motion for the interval that follows the given position.
+     * The current position may be null — that is the trailing interval after
+     * the last fix, where only the previous position's own indicators are
+     * available.
+     *
+     * Many devices (e.g. heavy machinery trackers wired without a speed
+     * signal) always report zero speed and never send a motion attribute, so
+     * movement has to be derived from position deltas:
+     * - the speed reported with the previous or the current position, above
+     *   the motion threshold (event.motion.speedThreshold) — considering the
+     *   current position too keeps intervals where the vehicle starts moving
+     *   in the middle of them from being misclassified as stationary;
+     * - an explicit motion attribute on the previous or the current position;
      * - the distance travelled since the position before the previous one
      *   (the per-position "distance" attribute maintained by DistanceHandler);
      * - the geometric displacement between the two fixes of this interval.
@@ -114,9 +120,20 @@ public class PerformanceReportProvider {
         if (previous.hasAttribute(Position.KEY_MOTION) && previous.getBoolean(Position.KEY_MOTION)) {
             return true;
         }
+        if (current != null) {
+            if (current.getSpeed() > speedThreshold) {
+                return true;
+            }
+            if (current.hasAttribute(Position.KEY_MOTION) && current.getBoolean(Position.KEY_MOTION)) {
+                return true;
+            }
+        }
         if (previous.hasAttribute(Position.KEY_DISTANCE)
                 && previous.getDouble(Position.KEY_DISTANCE) > distanceThreshold) {
             return true;
+        }
+        if (current == null) {
+            return false;
         }
         return previous.getValid() && current.getValid()
                 && DistanceCalculator.distance(previous, current) > distanceThreshold;
@@ -145,14 +162,38 @@ public class PerformanceReportProvider {
         Position previous = null;
         long cursor = from.getTime();
 
+        /*
+         * Last position before the range start: when the device reported
+         * continuously over the midnight boundary, the leading interval
+         * [00:00, first fix) is not "no data" — it has exactly the same state
+         * as the fix before midnight (reporting, moving/idle/stop). Fetching it
+         * fixes the previous behaviour that always counted the first interval
+         * of the day as "no data" even for continuously reporting devices.
+         */
+        Position leading = PositionUtil.getEdgePosition(
+                storage, device.getId(), new Date(0), new Date(from.getTime() - 1), true);
+
         try (var positions = PositionUtil.getPositionsStream(storage, device.getId(), from, to, 0, 0)) {
             for (var iterator = positions.iterator(); iterator.hasNext();) {
                 Position position = iterator.next();
                 long positionTime = position.getFixTime().getTime();
                 long interval = positionTime - cursor;
                 if (interval > 0) {
-                    if (previous == null) {
-                        // Nothing received between the start of the range and the first fix.
+                    if (previous == null && leading != null && leading.getFixTime().getTime() < from.getTime()
+                            && interval <= noDataThreshold) {
+                        // The device was reporting right before the range started;
+                        // classify the leading interval by the last pre-range fix.
+                        if (isMoving(leading, position, speedThreshold, motionDistance)) {
+                            result.setMovingDuration(result.getMovingDuration() + interval);
+                        } else if (leading.hasAttribute(Position.KEY_IGNITION)
+                                && !leading.getBoolean(Position.KEY_IGNITION)) {
+                            result.setStopDuration(result.getStopDuration() + interval);
+                        } else {
+                            result.setIdleDuration(result.getIdleDuration() + interval);
+                        }
+                    } else if (previous == null) {
+                        // No fix before the range: nothing received between the
+                        // start of the range and the first fix.
                         result.setNoDataDuration(result.getNoDataDuration() + interval);
                     } else if (interval > noDataThreshold) {
                         // No data received during the whole gap.
@@ -181,10 +222,29 @@ public class PerformanceReportProvider {
             }
         }
 
-        // Nothing received from the last fix (or the whole range when no data at all).
+        /*
+         * Trailing interval [last fix, end of range]: when the gap is within
+         * the reporting threshold the device was still reporting normally, so
+         * the interval is classified by the state of the last fix instead of
+         * being blanket-counted as "no data" (e.g. the dashboard queries up to
+         * "now" — the last minutes of live activity are real moving/idle time,
+         * not missing data). Only gaps longer than the threshold (device
+         * actually went offline) count as no data.
+         */
         long trailing = to.getTime() - cursor;
         if (trailing > 0) {
-            result.setNoDataDuration(result.getNoDataDuration() + trailing);
+            if (previous != null && trailing <= noDataThreshold) {
+                if (isMoving(previous, null, speedThreshold, motionDistance)) {
+                    result.setMovingDuration(result.getMovingDuration() + trailing);
+                } else if (previous.hasAttribute(Position.KEY_IGNITION)
+                        && !previous.getBoolean(Position.KEY_IGNITION)) {
+                    result.setStopDuration(result.getStopDuration() + trailing);
+                } else {
+                    result.setIdleDuration(result.getIdleDuration() + trailing);
+                }
+            } else {
+                result.setNoDataDuration(result.getNoDataDuration() + trailing);
+            }
         }
 
         if (first != null && previous != null) {

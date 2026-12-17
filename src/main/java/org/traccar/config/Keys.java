@@ -970,6 +970,20 @@ public final class Keys {
             "./override");
 
     /**
+     * Folder in which offline PMTiles map archives uploaded through the
+     * settings are stored. It must NOT live inside the web app folder
+     * (web.path): that folder is wiped every time a new web build is deployed,
+     * which used to delete the uploaded offline maps on each redeploy. The
+     * default is inside the persistent data folder (next to the database), so
+     * the maps survive web redeploys. Files found in the legacy location
+     * (web path / "offline-maps") are migrated automatically on first access.
+     */
+    public static final ConfigKey<String> OFFLINE_MAPS_PATH = new StringConfigKey(
+            "offlineMaps.path",
+            List.of(KeyType.CONFIG),
+            "./data/offline-maps");
+
+    /**
      * WebSocket connection timeout in milliseconds. Default timeout is 5 minutes.
      */
     public static final ConfigKey<Long> WEB_TIMEOUT = new LongConfigKey(

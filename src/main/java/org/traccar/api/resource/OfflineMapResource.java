@@ -17,10 +17,10 @@ import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.HeaderParam;
 import jakarta.ws.rs.POST;
-import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.StreamingOutput;
@@ -31,7 +31,6 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
-import java.nio.channels.FileChannel;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
@@ -50,14 +49,69 @@ import java.util.regex.Pattern;
 public class OfflineMapResource extends BaseResource {
 
     private static final Pattern FILE_NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,119}");
-    private static final List<String> DOWNLOAD_HOSTS = List.of("build.protomaps.com", "maps.protomaps.com", "data.source.coop");
+    private static final List<String> DOWNLOAD_HOSTS = List.of(
+            "build.protomaps.com", "maps.protomaps.com", "data.source.coop");
 
     @Inject
     private Config config;
 
+    /*
+     * مسیر ذخیره‌سازی نقشه‌های آفلاین: به‌صورت پیش‌فرض داخل پوشه‌ی داده‌های
+     * پایدار سرور (offlineMaps.path؛ پیش‌فرض ./data/offline-maps) و «نه» داخل
+     * پوشه‌ی برنامه‌ی وب (web.path) — چون پوشه‌ی وب با هر استقرار بیلد جدید
+     * پاک و جایگزین می‌شود و نقشه‌های بارگذاری‌شده را حذف می‌کرد (خطای
+     * گزارش‌شده‌ی کاربر). فایل‌های باقی‌مانده در مسیر قدیمی یک‌بار به‌صورت
+     * خودکار به مسیر جدید منتقل می‌شوند.
+     */
     private java.nio.file.Path root() {
-        return java.nio.file.Paths.get(config.getString(Keys.WEB_OVERRIDE, config.getString(Keys.WEB_PATH)))
+        java.nio.file.Path directory = java.nio.file.Paths.get(
+                config.getString(Keys.OFFLINE_MAPS_PATH)).toAbsolutePath().normalize();
+        try {
+            Files.createDirectories(directory);
+            migrateLegacyFiles(directory);
+        } catch (Exception exception) {
+            // ثبت خطای مهاجرت نباید سرویس ارائه‌ی نقشه را از کار بیندازد
+        }
+        return directory;
+    }
+
+    /*
+     * مهاجرت از مسیر قدیمی (web path + "offline-maps"): یک‌بار در نخستین
+     * دسترسی، فایل‌های pmtiles/json نیمه‌بازگشته به مسیر جدید منتقل می‌شوند.
+     */
+    private void migrateLegacyFiles(java.nio.file.Path directory) throws Exception {
+        java.nio.file.Path legacy = java.nio.file.Paths.get(
+                config.getString(Keys.WEB_OVERRIDE, config.getString(Keys.WEB_PATH)))
                 .toAbsolutePath().normalize().resolve("offline-maps");
+        if (!Files.isDirectory(legacy) || legacy.equals(directory)) {
+            return;
+        }
+        boolean emptyTarget = true;
+        try (var files = Files.list(directory)) {
+            emptyTarget = files.findAny().isEmpty();
+        }
+        if (!emptyTarget) {
+            return; // داده‌های تازه‌ای در مسیر جدید هست؛ مهاجرت نادیده گرفته می‌شود
+        }
+        try (var files = Files.list(legacy)) {
+            for (java.nio.file.Path source : files.filter(Files::isRegularFile).toList()) {
+                String name = source.getFileName().toString();
+                boolean pmtiles = name.toLowerCase(Locale.ROOT).endsWith(".pmtiles");
+                boolean style = name.toLowerCase(Locale.ROOT).endsWith(".json");
+                if (!pmtiles && !style) {
+                    continue;
+                }
+                if (name.startsWith(".upload-")) {
+                    Files.deleteIfExists(source); // قطعه‌ی ناقص بارگذاری
+                    continue;
+                }
+                try {
+                    Files.move(source, directory.resolve(name), StandardCopyOption.REPLACE_EXISTING);
+                } catch (Exception moveError) {
+                    // فایل قابل جابه‌جایی نبود؛ در مسیر قدیمی باقی می‌ماند
+                }
+            }
+        }
     }
 
     private void checkAdministrator() throws StorageException {

@@ -19,20 +19,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-
-import jakarta.annotation.security.PermitAll;
-import jakarta.inject.Inject;
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.ws.rs.Consumes;
-import jakarta.ws.rs.GET;
-import jakarta.ws.rs.POST;
-import jakarta.ws.rs.Path;
-import jakarta.ws.rs.Produces;
-import jakarta.ws.rs.core.Context;
-import jakarta.ws.rs.core.HttpHeaders;
-import jakarta.ws.rs.core.MediaType;
-import jakarta.ws.rs.core.Response;
-
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.traccar.config.Config;
@@ -46,13 +32,27 @@ import org.traccar.storage.query.Columns;
 import org.traccar.storage.query.Condition;
 import org.traccar.storage.query.Request;
 
+import jakarta.annotation.security.PermitAll;
+import jakarta.inject.Inject;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.POST;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.core.Context;
+import jakarta.ws.rs.core.HttpHeaders;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.security.InvalidKeyException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.Collection;
 import java.util.Date;
@@ -222,8 +222,20 @@ public class ExternalApiResource {
                     "Too many machines in a single request, limit is " + maxMachines);
         }
 
-        Date from = Date.from(localDate.atStartOfDay(zone).toInstant());
-        Date to = Date.from(localDate.plusDays(1).atStartOfDay(zone).toInstant());
+        /*
+         * The performance window boundaries must be expressed in the same
+         * "wall clock as UTC" space in which the devices' fixTime is stored
+         * (trackers report Tehran wall time and it is persisted without any
+         * timezone conversion). Converting the calendar date to a real instant
+         * (atStartOfDay(zone).toInstant()) shifts the window 3:30 early, so
+         * yesterday-evening activity leaked into the day and late-evening
+         * activity was dropped. The wall-clock components of the zoned start
+         * of day are therefore re-encoded as plain UTC.
+         */
+        var startWall = localDate.atStartOfDay(zone);
+        Date from = Date.from(startWall.toLocalDateTime().toInstant(ZoneOffset.UTC));
+        Date to = Date.from(localDate.plusDays(1).atStartOfDay(zone)
+                .toLocalDateTime().toInstant(ZoneOffset.UTC));
 
         ArrayNode results = objectMapper.createArrayNode();
 
@@ -538,7 +550,7 @@ public class ExternalApiResource {
             Mac mac = Mac.getInstance(SIGNATURE_ALGORITHM);
             mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), SIGNATURE_ALGORITHM));
             return toHex(mac.doFinal(data.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException | java.security.InvalidKeyException e) {
+        } catch (NoSuchAlgorithmException | InvalidKeyException e) {
             LOGGER.error("HMAC computation failed", e);
             return null;
         }
