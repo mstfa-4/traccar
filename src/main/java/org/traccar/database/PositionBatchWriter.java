@@ -48,19 +48,12 @@ public class PositionBatchWriter {
     private record Entry(Position position, CompletableFuture<Long> future) {}
 
     private final Storage storage;
-    /*
-     * شاخص درون‌حافظه‌ای دستگاه‌های دارای درخواست جمع‌آوری داده فعال؛
-     * همبست‌سازی پاسخ‌ها فقط برای همین دستگاه‌ها به پایگاه داده نگاه می‌کند.
-     */
-    private final DataCollectionPendingIndex dataCollectionPendingIndex;
     private final ConcurrentLinkedQueue<Entry> queue;
     private final int batchSize;
 
     @Inject
-    public PositionBatchWriter(
-            Config config, Storage storage, DataCollectionPendingIndex dataCollectionPendingIndex) {
+    public PositionBatchWriter(Config config, Storage storage) {
         this.storage = storage;
-        this.dataCollectionPendingIndex = dataCollectionPendingIndex;
         this.batchSize = config.getInteger(Keys.DATABASE_POSITION_BATCH_SIZE);
         long interval = config.getLong(Keys.DATABASE_POSITION_BATCH_INTERVAL);
         if (interval > 0) {
@@ -114,18 +107,6 @@ public class PositionBatchWriter {
                 return;
             }
 
-            /*
-             * بهینه‌سازی مهم بهره‌وری: پیش از این برای «هر» موقعیت ثبت‌شده
-             * دو کوئری اضافه روی جدول درخواست‌های جمع‌آوری داده اجرا می‌شد، حتی
-             * وقتی هیچ درخواست فعالی وجود نداشت. اکنون فقط اگر دستگاه در شاخص
-             * درون‌حافظه‌ای دستگاه‌های دارای درخواست فعال باشد (یا پیام، شناسه‌ی
-             * درخواست صریح داشته باشد) به پایگاه داده نگاه می‌شود. در نتیجه
-             * مسیر داغ ذخیره‌سازی موقعیت‌ها سبک و سریع می‌ماند.
-             */
-            if (!dataCollectionPendingIndex.mayHavePending(position.getDeviceId())) {
-                return;
-            }
-
             boolean gt06Heartbeat = "gt06".equalsIgnoreCase(position.getProtocol())
                     && position.getAttributes().get(Position.KEY_TYPE) instanceof Number type
                     && type.intValue() == 0x13;
@@ -151,8 +132,6 @@ public class PositionBatchWriter {
                     storage.updateObject(pendingRequest, new Request(
                             new Columns.Include("responded", "statusReceived", "statusPositionId", "responseAt"),
                             new Condition.Equals("id", pendingRequest.getId())));
-                } else {
-                    dataCollectionPendingIndex.clearPending(position.getDeviceId());
                 }
                 return;
             }
@@ -175,8 +154,6 @@ public class PositionBatchWriter {
                 storage.updateObject(pendingRequest, new Request(
                         new Columns.Include("responded", "locationReceived", "responseAt", "responsePositionId"),
                         new Condition.Equals("id", pendingRequest.getId())));
-            } else {
-                dataCollectionPendingIndex.clearPending(position.getDeviceId());
             }
         } catch (StorageException error) {
             // Position storage must remain successful even if response correlation fails.

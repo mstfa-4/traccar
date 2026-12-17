@@ -27,7 +27,6 @@ import org.traccar.storage.query.Request;
 import jakarta.inject.Inject;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.Consumes;
-import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
@@ -51,7 +50,6 @@ import java.util.List;
  * GET  api/alerts             → همه اعلان‌های کاربر جاری
  * POST api/alerts/{id}/read   → علامت‌گذاری یک اعلان به‌عنوان خوانده‌شده
  * POST api/alerts/readall     → علامت‌گذاری همه اعلان‌های خوانده‌نشده
- * DELETE api/alerts/{id}      → حذف یک اعلان (دکمه حذف در تاریخچه اعلانات)
  *
  * هر کاربر فقط به اعلان‌های خودش دسترسی دارد؛ کاربران مدیر هم فقط
  * اعلان‌های خودشان را می‌بینند (اعلان برای هر کاربر به‌صورت مجزا صادر
@@ -124,26 +122,6 @@ public class AlertResource extends BaseResource {
         } catch (StorageException e) {
             throw new WebApplicationException(e, Response.Status.INTERNAL_SERVER_ERROR);
         }
-    }
-
-    /*
-     * حذف یک اعلان از تاریخچه اعلانات (requirement #6): هر کاربر فقط می‌تواند
-     * اعلان خودش را حذف کند؛ اگر اعلان متعلق به کاربر دیگری باشد یا وجود
-     * نداشته باشد، همان پاسخ ۴۰۴ برگردانده می‌شود تا وجود اعلان‌های دیگران
-     * قابل تشخیص نباشد.
-     */
-    @Path("{id}")
-    @DELETE
-    public Response delete(@PathParam("id") long id) throws StorageException {
-        DeviceAlert alert = storage.getObject(DeviceAlert.class, new Request(
-                new Columns.All(), new Condition.Equals("id", id)));
-        if (alert == null || alert.getUserId() != getUserId()) {
-            throw new WebApplicationException(Response.Status.NOT_FOUND);
-        }
-        storage.removeObject(DeviceAlert.class, new Request(
-                new Condition.Equals("id", id)));
-        actionLogger.remove(request, getUserId(), DeviceAlert.class, id);
-        return Response.noContent().build();
     }
 
 }

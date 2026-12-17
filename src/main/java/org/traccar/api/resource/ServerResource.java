@@ -62,7 +62,6 @@ import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
-import jakarta.ws.rs.core.StreamingOutput;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -635,62 +634,6 @@ public class ServerResource extends BaseResource {
             return files.filter(Files::isRegularFile)
                     .map(path -> path.getFileName().toString()).sorted().toList();
         }
-    }
-
-    /*
-     * خواندن عمومی فایل‌های تصویری override (requirement #7 — رفع خطای 404 فاوآیکن):
-     *
-     * پیش‌تر مرورگر آدرس /override/favicon.ico را مستقیم از سرور می‌خواست؛ اما در
-     * استقرار پشت nginx/CDN، مسیر /override/ به سرو «استاتیک» nginx می‌رود و
-     * هرگز به سرولت override برنامه نمی‌رسد؛ نتیجه، خطای دائمی 404 بود حتی وقتی
-     * مدیر فایل فاوآیکن را در تنظیمات سرور ذخیره کرده بود.
-     *
-     * این نقطه‌پایانی عمومی (PermitAll) همان فایل را از طریق API (که همیشه توسط
-     * nginx به برنامه پراکسی می‌شود) ارائه می‌کند؛ بنابراین فاوآیکن انتخابی مدیر
-     * واقعاً به‌عنوان آیکن سربرگ مرورگر استفاده می‌شود — حتی پیش از ورود کاربر.
-     *
-     * محدودیت‌ها: فقط فایل‌های سطح اول (بدون زیرپوشه) با پسوندهای تصویری
-     * .ico/.png/.gif/.jpg/.jpeg/.webp/.svg ارائه می‌شوند تا محتوای غیر تصویری
-     * پوشه override از این مسیر قابل دسترسی نباشد.
-     */
-    @Path("file/{path}")
-    @GET
-    @PermitAll
-    public Response getFile(@PathParam("path") String path) throws IOException {
-        if (path == null || !path.matches("(?iu)[\\p{L}\\p{N} _.-]+\\.(ico|png|gif|jpe?g|webp|svg)")
-                || path.contains("..") || path.contains("/") || path.contains("\\")) {
-            return Response.status(Response.Status.NOT_FOUND)
-                    .header("Cache-Control", "no-store").build();
-        }
-        var root = getFileRoot();
-        var file = root.resolve(path).normalize();
-        if (!file.startsWith(root) || !Files.isRegularFile(file)) {
-            /* 404 نباید در کش CDN/مرورگر بماند تا پس از بارگذاری فایل بی‌درنگ قابل نمایش باشد */
-            return Response.status(Response.Status.NOT_FOUND)
-                    .header("Cache-Control", "no-store").build();
-        }
-        String lower = path.toLowerCase(java.util.Locale.ROOT);
-        String type;
-        if (lower.endsWith(".ico")) {
-            type = "image/x-icon";
-        } else if (lower.endsWith(".png")) {
-            type = "image/png";
-        } else if (lower.endsWith(".gif")) {
-            type = "image/gif";
-        } else if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
-            type = "image/jpeg";
-        } else if (lower.endsWith(".webp")) {
-            type = "image/webp";
-        } else {
-            type = "image/svg+xml";
-        }
-        StreamingOutput stream = output -> Files.copy(file, output);
-        return Response.ok(stream, type)
-                .header("Content-Length", Files.size(file))
-                .header("Content-Disposition", "inline; filename=\"" + file.getFileName() + "\"")
-                /* نام فایل ثابت است؛ کلاینت خودش پارامتر ?v= تاریخ می‌چسباند تا کش بشکند */
-                .header("Cache-Control", "public, max-age=3600")
-                .build();
     }
 
     @Path("file/{path}")
