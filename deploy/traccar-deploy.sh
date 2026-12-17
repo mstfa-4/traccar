@@ -14,6 +14,20 @@ set -Eeuo pipefail
 #   ۴) تلهٔ خطا: اگر اسکریپت در میانهٔ کار شکست بخورد، سرویس traccar
 #      دوباره روشن می‌شود تا سیستم بی‌خدمت نماند.
 #   ۵) بررسی نهایی: تأیید مجوز sudo کاربر سرویس + وضعیت سرویس.
+#   ۶) گام ۱ و ۲ بازنویسی شد: به‌جای «git pull --ff-only» (که وقتی فایلی
+#      در سرور تغییر محلیِ کامیت‌نشده دارد و همان فایل در فورک هم تغییر
+#      کرده، با خطای «Your local changes ... would be overwritten by
+#      merge» کل deploy را متوقف می‌کند) از الگوی امن
+#      fetch → stash → reset استفاده می‌شود:
+#      • تغییرات محلی کامیت‌نشده به‌جای گیرانداختن deploy، در git stash
+#        با برچسب تاریخ نگه داشته می‌شوند؛
+#      • فایل‌های ردیابی‌نشده‌ای که فورک همان مسیرشان را track کرده هم
+#        قبل از reset در stash پشتیبان می‌شوند (رونویسی بی‌پشتیبان نمی‌شود)؛
+#      • کامیت محلی push‌نشده در شاخهٔ deploy-backup/… پشتیبان می‌شود؛
+#      • فایل‌های ردیابی‌نشدهٔ معمولی (مثل .env) و پوشه‌های ignored
+#        (مثل node_modules و build) دست‌نخورده می‌مانند.
+#   ۷) در انتهای نسخهٔ قبلی یک «}» سرگردان وجود داشت که پایانِ اجراهای
+#      موفق را با syntax error می‌شکست — حذف شد.
 # =====================================================================
 
 SRC="$HOME/traccar"        # مخزن اصلی (فورک traccar)
@@ -37,13 +51,100 @@ on_error() {
 }
 trap on_error ERR
 
+# ------------------------------------------------------------------
+# sync_repo <مسیر-مخزن> <نام-نمایشی>
+#
+# همگام‌سازی امن مخزن با origin/master — جایگزین «git pull --ff-only».
+# ترتیب کار:
+#   ۱) fetch از origin؛
+#   ۲) تغییرات محلیِ فایل‌های track‌شده → git stash (بدون از دست رفتن)؛
+#   ۳) فایل‌های ردیابی‌نشدهٔ هم‌مسیر با فایل‌های جدید فورک → stash؛
+#   ۴) کامیت‌های محلی push‌نشده → شاخهٔ پشتیبان deploy-backup/…؛
+#   ۵) reset --hard به origin/master (working tree دقیقاً برابر فورک).
+# ------------------------------------------------------------------
+sync_repo() {
+    local repo="$1" name="$2"
+    local stash_msg
+    local collisions=()
+    local collisions_txt
+    local incoming
+    local ahead
+    local backup_branch
+
+    if [ ! -d "$repo/.git" ]; then
+        echo "خطا: «$repo» مخزن گیت نیست یا وجود ندارد." >&2
+        echo "       ابتدا آن را مطابق راهنمای setup کلون کنید." >&2
+        exit 1
+    fi
+
+    cd "$repo"
+    git fetch origin --prune
+
+    stash_msg="auto-stash قبل از deploy ($name) — $(date '+%F %H:%M')"
+
+    # ۱) تغییرات محلیِ فایل‌های track‌شده → stash
+    #    (هویت جایگزین می‌دهیم تا حتی اگر user.name/email تنظیم نشده
+    #    باشد هم stash کار کند)
+    if git status --porcelain --ignore-submodules=all | grep -qv '^??'; then
+        if ! git -c user.name='traccar-deploy' -c user.email='traccar-deploy@localhost' \
+                stash push -m "$stash_msg" >/dev/null; then
+            echo "خطا: ذخیرهٔ تغییرات محلی «$repo» در stash ممکن نشد؛ دستی بررسی کنید:" >&2
+            echo "       git -C $repo status    و    git -C $repo stash" >&2
+            exit 1
+        fi
+        echo "    ! تغییرات محلیِ کامیت‌نشده پیدا شد و در stash ذخیره شد (هیچ چیز از بین نمی‌رود)."
+        echo "      بازیابی در صورت نیاز: git -C $repo stash list  سپس  git -C $repo stash pop"
+    fi
+
+    # ۲) فایل‌های ردیابی‌نشده‌ای که فورک همین مسیرشان را track کرده است →
+    #    قبل از reset در stash پشتیبان می‌شوند تا نسخهٔ محلی‌شان
+    #    بی‌پشتیبان رونویسی نشود. بقیهٔ فایل‌های ردیابی‌نشده سر جایشان می‌مانند.
+    collisions_txt="$(
+        git -c core.quotepath=false ls-files --others --exclude-standard \
+        | grep -Fxf <(git -c core.quotepath=false ls-tree -r --name-only origin/master) \
+        || true
+    )"
+    if [ -n "$collisions_txt" ]; then
+        mapfile -t collisions <<< "$collisions_txt"
+        git -c user.name='traccar-deploy' -c user.email='traccar-deploy@localhost' \
+            stash push -u -m "$stash_msg (فایل‌های هم‌مسیر فورک)" -- "${collisions[@]}" >/dev/null
+        echo "    ! فایل‌های ردیابی‌نشدهٔ محلی که فورک مسیرشان را track کرده، در stash ذخیره شد:"
+        printf '      %s\n' "${collisions[@]}"
+    fi
+
+    # ۳) کامیت‌های محلی push‌نشده → شاخهٔ پشتیبان
+    #    (قانون این سرور: تغییرات از ماشین توسعه push می‌شوند؛ سرور فقط مصرف‌کننده است)
+    ahead="$(git log --oneline origin/master..HEAD 2>/dev/null || true)"
+    if [ -n "$ahead" ]; then
+        backup_branch="deploy-backup/$(date '+%Y%m%d-%H%M%S')"
+        git branch "$backup_branch" HEAD >/dev/null
+        echo "    ! کامیت محلی push‌نشده در «$name» پیدا شد؛ در شاخهٔ «$backup_branch» پشتیبان شد"
+        echo "      و working tree با origin/master هم‌تراز می‌شود."
+    fi
+
+    # ۴) گزارش کامیت‌های جدید فورک
+    incoming="$(git log --oneline HEAD..origin/master)"
+    if [ -n "$incoming" ]; then
+        echo "    کامیت‌های جدید فورک که اعمال می‌شوند:"
+        printf '%s\n' "$incoming" | head -n 5 | sed 's/^/      /'
+        if [ "$(printf '%s\n' "$incoming" | wc -l)" -gt 5 ]; then
+            echo "      ... (فهرست کامل: git -C $repo log --oneline HEAD..origin/master)"
+        fi
+    else
+        echo "    مخزن از قبل با فورک هم‌تراز است."
+    fi
+
+    # ۵) هم‌ترازسازی نهایی: working tree دقیقاً برابر origin/master
+    #    (پوشه‌های ignored مثل node_modules و build دست‌نخورده می‌مانند)
+    git reset --hard origin/master >/dev/null
+    echo "    HEAD اکنون: $(git log --oneline -1)"
+}
+
 echo "==> 1) دریافت آخرین نسخه سرور از fork"
-cd "$SRC"
-git pull --ff-only origin master
+sync_repo "$SRC" "سرور traccar"
 
 echo "==> 2) دریافت آخرین نسخه رابط وب از fork"
-cd "$WEB"
-git pull --ff-only origin master
+sync_repo "$WEB" "رابط وب traccar-web"
 
 echo "==> 3) بررسی فایل‌های بکاپ در مخزن (قبل از هر تغییری روی سیستم)"
 if [[ ! -f "$BACKUP_SCRIPT_SRC" ]]; then
@@ -62,6 +163,7 @@ SERVICE_USER="${SERVICE_USER:-root}"
 echo "    کاربر سرویس: $SERVICE_USER"
 
 echo "==> 4) بیلد رابط وب"
+cd "$WEB"
 npm ci || npm install
 npm run build
 
