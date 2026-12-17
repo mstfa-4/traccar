@@ -35,7 +35,6 @@ import org.traccar.storage.Storage;
 import org.traccar.storage.StorageException;
 import org.traccar.storage.query.Columns;
 import org.traccar.storage.query.Condition;
-import org.traccar.storage.query.Order;
 import org.traccar.storage.query.Request;
 
 import jakarta.inject.Inject;
@@ -58,12 +57,8 @@ import java.util.Map;
  *
  * Classification of every interval between consecutive positions:
  * - gap longer than the no-data threshold (attribute report.trip.minimalNoDataDuration,
- *   one hour by default) is counted as "no data". The interval between the start
- *   of the range and the first position follows the state of the last position
- *   received before the range, and the interval after the last position follows
- *   that position's own state — as long as those gaps stay below the threshold;
- *   only a device that has never been seen before the range, or gaps longer
- *   than the threshold, are counted as "no data";
+ *   one hour by default), including the time before the first and after the last
+ *   received position, is counted as "no data";
  * - when the device kept reporting and real motion is detected during the
  *   interval, it is counted as "moving". Motion is detected from any of:
  *   speed above the motion speed threshold (event.motion.speedThreshold), an
@@ -112,21 +107,19 @@ public class PerformanceReportProvider {
      *   of the interval is checked in addition to the previous position's own
      *   distance attribute.
      */
-    private boolean isMoving(Position previous, double speedThreshold, double distanceThreshold) {
+    private boolean isMoving(Position previous, Position current, double speedThreshold, double distanceThreshold) {
         if (previous.getSpeed() > speedThreshold) {
             return true;
         }
         if (previous.hasAttribute(Position.KEY_MOTION) && previous.getBoolean(Position.KEY_MOTION)) {
             return true;
         }
-        return previous.hasAttribute(Position.KEY_DISTANCE)
-                && previous.getDouble(Position.KEY_DISTANCE) > distanceThreshold;
-    }
-
-    private boolean isMoving(Position previous, Position current, double speedThreshold, double distanceThreshold) {
-        return isMoving(previous, speedThreshold, distanceThreshold)
-                || (previous.getValid() && current.getValid()
-                        && DistanceCalculator.distance(previous, current) > distanceThreshold);
+        if (previous.hasAttribute(Position.KEY_DISTANCE)
+                && previous.getDouble(Position.KEY_DISTANCE) > distanceThreshold) {
+            return true;
+        }
+        return previous.getValid() && current.getValid()
+                && DistanceCalculator.distance(previous, current) > distanceThreshold;
     }
 
     private PerformanceReportItem calculateDeviceResult(
@@ -152,22 +145,6 @@ public class PerformanceReportProvider {
         Position previous = null;
         long cursor = from.getTime();
 
-        /*
-         * The last position received before the range classifies the interval
-         * between the start of the range and the first position inside it.
-         * Without it (device never seen before the range) that interval is
-         * "no data" because nothing is known about the device.
-         */
-        Position beforeRange = storage.getObject(Position.class, new Request(
-                new Columns.All(),
-                new Condition.And(
-                        new Condition.Equals("deviceId", device.getId()),
-                        new Condition.Compare("fixTime", "<", from)),
-                new Order("fixTime", true, 1)));
-        if (beforeRange != null) {
-            previous = beforeRange;
-        }
-
         try (var positions = PositionUtil.getPositionsStream(storage, device.getId(), from, to, 0, 0)) {
             for (var iterator = positions.iterator(); iterator.hasNext();) {
                 Position position = iterator.next();
@@ -175,9 +152,9 @@ public class PerformanceReportProvider {
                 long interval = positionTime - cursor;
                 if (interval > 0) {
                     if (previous == null) {
-                        // Nothing is known about the device before the range.
+                        // Nothing received between the start of the range and the first fix.
                         result.setNoDataDuration(result.getNoDataDuration() + interval);
-                    } else if (positionTime - previous.getFixTime().getTime() > noDataThreshold) {
+                    } else if (interval > noDataThreshold) {
                         // No data received during the whole gap.
                         result.setNoDataDuration(result.getNoDataDuration() + interval);
                     } else if (isMoving(previous, position, speedThreshold, motionDistance)) {
@@ -204,46 +181,14 @@ public class PerformanceReportProvider {
             }
         }
 
-        /*
-         * The trailing interval follows the state of the last known position
-         * while the gap stays below the no-data threshold. For the live
-         * dashboard view ("today" until now) this is what a parked device with
-         * the ignition switched off looks like: counted as "stop", not "no
-         * data".
-         */
+        // Nothing received from the last fix (or the whole range when no data at all).
         long trailing = to.getTime() - cursor;
         if (trailing > 0) {
-            if (previous == null) {
-                // Nothing received at all inside the range.
-                result.setNoDataDuration(result.getNoDataDuration() + trailing);
-            } else if (trailing > noDataThreshold) {
-                result.setNoDataDuration(result.getNoDataDuration() + trailing);
-            } else if (isMoving(previous, speedThreshold, motionDistance)) {
-                result.setMovingDuration(result.getMovingDuration() + trailing);
-            } else if (previous.hasAttribute(Position.KEY_IGNITION)
-                    && !previous.getBoolean(Position.KEY_IGNITION)) {
-                result.setStopDuration(result.getStopDuration() + trailing);
-            } else {
-                result.setIdleDuration(result.getIdleDuration() + trailing);
-            }
+            result.setNoDataDuration(result.getNoDataDuration() + trailing);
         }
 
         if (first != null && previous != null) {
-            /*
-             * Prefer the odometer when it is available and consistent across
-             * the range (a device reset can move it backwards); otherwise fall
-             * back to the server-accumulated total distance.
-             */
-            double firstOdometer = first.getDouble(Position.KEY_ODOMETER);
-            double lastOdometer = previous.getDouble(Position.KEY_ODOMETER);
-            if (!ignoreOdometer && firstOdometer != 0.0 && lastOdometer != 0.0
-                    && lastOdometer >= firstOdometer) {
-                result.setDistance(lastOdometer - firstOdometer);
-            } else {
-                result.setDistance(Math.max(0,
-                        previous.getDouble(Position.KEY_TOTAL_DISTANCE)
-                                - first.getDouble(Position.KEY_TOTAL_DISTANCE)));
-            }
+            result.setDistance(Math.max(0, PositionUtil.calculateDistance(first, previous, !ignoreOdometer)));
             // Average speed over the whole powered-on time (moving + idle).
             // Deriving it from the moving time alone would overstate the
             // value whenever the GPS buffers positions and reports them in a

@@ -16,6 +16,7 @@ import org.traccar.ServerManager;
 import org.traccar.command.CommandSender;
 import org.traccar.command.CommandSenderManager;
 import org.traccar.database.CommandsManager;
+import org.traccar.database.DataCollectionPendingIndex;
 import org.traccar.model.Command;
 import org.traccar.model.DataCollectionRequest;
 import org.traccar.model.Device;
@@ -26,16 +27,18 @@ import org.traccar.model.Server;
 import org.traccar.storage.Storage;
 import org.traccar.storage.query.Columns;
 import org.traccar.storage.query.Condition;
-import org.traccar.storage.query.Order;
 import org.traccar.storage.query.Request;
 
 import jakarta.inject.Inject;
 import java.util.Collection;
 import java.util.Date;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 public class TaskDataCollection extends SingleScheduleTask {
 
@@ -48,6 +51,7 @@ public class TaskDataCollection extends SingleScheduleTask {
     private final CommandsManager commandsManager;
     private final CommandSenderManager commandSenderManager;
     private final ServerManager serverManager;
+    private final DataCollectionPendingIndex dataCollectionPendingIndex;
     private volatile long lastExecutionTime;
 
     @Inject
@@ -55,11 +59,13 @@ public class TaskDataCollection extends SingleScheduleTask {
             Storage storage,
             CommandsManager commandsManager,
             CommandSenderManager commandSenderManager,
-            ServerManager serverManager) {
+            ServerManager serverManager,
+            DataCollectionPendingIndex dataCollectionPendingIndex) {
         this.storage = storage;
         this.commandsManager = commandsManager;
         this.commandSenderManager = commandSenderManager;
         this.serverManager = serverManager;
+        this.dataCollectionPendingIndex = dataCollectionPendingIndex;
     }
 
     @Override
@@ -98,9 +104,29 @@ public class TaskDataCollection extends SingleScheduleTask {
             int requested = 0;
             int filtered = 0;
             int skipped = 0;
+
+            /*
+             * بهینه‌سازی بهره‌وری: به جای دو کوئری جدا برای «هر» دستگاه
+             * (آخرین موقعیت + فرمان‌های در صف)، هر دو فهرست یک‌جاری و فقط با
+             * دو کوئری برای همه‌ی دستگاه‌ها خوانده می‌شوند؛ روی ناوگان‌های
+             * بزرگ این تفاوت صدها کوئری در هر سیکل است.
+             */
+            Map<Long, String> deviceProtocols = storage.getObjects(Position.class, new Request(
+                    new Columns.Include("deviceId", "protocol"),
+                    new Condition.LatestPositions(null)))
+                    .stream()
+                    .filter(position -> position.getProtocol() != null)
+                    .collect(Collectors.toMap(Position::getDeviceId, Position::getProtocol));
+
+            Map<Long, List<QueuedCommand>> queuedByDevice = storage.getObjects(QueuedCommand.class,
+                    new Request(new Columns.All()))
+                    .stream()
+                    .collect(Collectors.groupingBy(QueuedCommand::getDeviceId));
+
             for (Device device : storage.getObjects(Device.class, new Request(new Columns.All()))) {
                 try {
-                    RequestResult result = requestPosition(device, selectedProtocols, server);
+                    RequestResult result = requestPosition(
+                            device, deviceProtocols, queuedByDevice, selectedProtocols, server);
                     switch (result) {
                         case REQUESTED -> requested++;
                         case FILTERED -> filtered++;
@@ -152,17 +178,17 @@ public class TaskDataCollection extends SingleScheduleTask {
         SKIPPED,
     }
 
-    private RequestResult requestPosition(Device device, Set<String> selectedProtocols, Server server) throws Exception {
-        Position latestPosition = storage.getObject(Position.class, new Request(
-                new Columns.Include("protocol"),
-                new Condition.Equals("deviceId", device.getId()),
-                new Order("fixTime", true, 1)));
-        if (latestPosition == null || latestPosition.getProtocol() == null) {
+    private RequestResult requestPosition(
+            Device device,
+            Map<Long, String> deviceProtocols,
+            Map<Long, List<QueuedCommand>> queuedByDevice,
+            Set<String> selectedProtocols,
+            Server server) throws Exception {
+        String protocolName = deviceProtocols.get(device.getId());
+        if (protocolName == null) {
             LOGGER.debug("Automatic position request skipped for device {}: protocol is not known yet", device.getId());
             return RequestResult.SKIPPED;
         }
-
-        String protocolName = latestPosition.getProtocol();
         if (!selectedProtocols.contains(protocolName)) {
             return RequestResult.FILTERED;
         }
@@ -199,8 +225,7 @@ public class TaskDataCollection extends SingleScheduleTask {
         }
 
         // Do not queue another automatic request while an earlier one is already waiting for reconnection.
-        for (QueuedCommand queuedCommand : storage.getObjects(QueuedCommand.class, new Request(
-                new Columns.All(), new Condition.Equals("deviceId", device.getId())))) {
+        for (QueuedCommand queuedCommand : queuedByDevice.getOrDefault(device.getId(), List.of())) {
             if (queuedCommand.toCommand().getLong(DataCollectionRequest.REQUEST_ID_ATTRIBUTE) != 0) {
                 LOGGER.debug("Automatic data request skipped for device {}: an earlier request is already queued",
                         device.getId());
@@ -215,6 +240,12 @@ public class TaskDataCollection extends SingleScheduleTask {
         collectionRequest.setDeviceModel(device.getModel());
         collectionRequest.setCommand(gt06 && commandData != null ? commandData : Command.TYPE_POSITION_SINGLE);
         long requestId = storage.addObject(collectionRequest, new Request(new Columns.Exclude("id")));
+        /*
+         * دستگاه در شاخص درون‌حافظه‌ای علامت‌گذاری می‌شود تا همبست‌سازی پاسخ در
+         * PositionBatchWriter بدون کوئری اضافه، فقط برای همین دستگاه‌ها فعال
+         * بماند.
+         */
+        dataCollectionPendingIndex.markPending(device.getId());
 
         Command command = new Command();
         command.setDeviceId(device.getId());
