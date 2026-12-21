@@ -9,6 +9,7 @@ import org.traccar.api.BaseResource;
 import org.traccar.config.Config;
 import org.traccar.config.Keys;
 import org.traccar.model.User;
+import org.traccar.offlinemap.OfflineMapDownloadManager;
 import org.traccar.storage.StorageException;
 
 import jakarta.inject.Inject;
@@ -27,15 +28,11 @@ import jakarta.ws.rs.core.StreamingOutput;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -54,6 +51,9 @@ public class OfflineMapResource extends BaseResource {
 
     @Inject
     private Config config;
+
+    @Inject
+    private OfflineMapDownloadManager downloadManager;
 
     /*
      * مسیر ذخیره‌سازی نقشه‌های آفلاین: به‌صورت پیش‌فرض داخل پوشه‌ی داده‌های
@@ -312,6 +312,15 @@ public class OfflineMapResource extends BaseResource {
         return Response.noContent().build();
     }
 
+    /*
+     * دریافت مستقیم توسط سرور به‌صورت «کار پس‌زمینه» (requirement #10):
+     *
+     * درخواست HTTP فقط کار جدید می‌سازد و بلافاصله پاسخ می‌دهد؛ خودِ دانلود
+     * روی نخ‌های پس‌زمینه‌ی سرور انجام می‌شود و با بسته شدن صفحه‌ی مرورگر یا
+     * ترک صفحه توسط کاربر لغو نمی‌شود. پیشرفت، سرعت و زمان باقیمانده‌ی
+     * لحظه‌ای از GET download-jobs قابل مشاهده است و دکمه‌های مکث، ادامه و
+     * لغو از نقاط پایانی پایین در دسترس‌اند.
+     */
     @POST
     @Path("download")
     @Consumes(MediaType.APPLICATION_JSON)
@@ -327,15 +336,54 @@ public class OfflineMapResource extends BaseResource {
                     || uri.getHost().toLowerCase(Locale.ROOT).endsWith("." + host))) {
             throw new SecurityException("Only HTTPS downloads from approved public map hosts are allowed");
         }
-        HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30))
-                .followRedirects(HttpClient.Redirect.NEVER).build();
-        HttpRequest request = HttpRequest.newBuilder(uri).timeout(Duration.ofHours(12)).GET().build();
-        HttpResponse<InputStream> response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
-        if (response.statusCode() != 200) {
-            response.body().close();
-            throw new IllegalArgumentException("Map download failed with HTTP " + response.statusCode());
-        }
-        return upload(name, response.body());
+        return Response.ok(downloadManager.snapshot(
+                downloadManager.create(uri.toString(), name, getUserId()))).build();
+    }
+
+    /*
+     * فهرست کارهای دریافت به همراه وضعیت لحظه‌ای هر کار. کلاینت تا زمانی که
+     * کارِ فعال وجود دارد این نقطه را هر ثانیه می‌پرسد؛ پس از بازگشت کاربر
+     * به صفحه نیز همین فهرست وضعیت پس‌زمینه را نشان می‌دهد.
+     */
+    @GET
+    @Path("download-jobs")
+    public List<Map<String, Object>> downloadJobs() throws Exception {
+        checkAdministrator();
+        return downloadManager.getJobs().stream()
+                .map(downloadManager::snapshot)
+                .toList();
+    }
+
+    @POST
+    @Path("download-jobs/{id}/pause")
+    public Map<String, Object> pauseDownloadJob(@PathParam("id") String id) throws Exception {
+        checkAdministrator();
+        return downloadManager.pause(id);
+    }
+
+    @POST
+    @Path("download-jobs/{id}/resume")
+    public Map<String, Object> resumeDownloadJob(@PathParam("id") String id) throws Exception {
+        checkAdministrator();
+        return downloadManager.resume(id);
+    }
+
+    @POST
+    @Path("download-jobs/{id}/cancel")
+    public Map<String, Object> cancelDownloadJob(@PathParam("id") String id) throws Exception {
+        checkAdministrator();
+        return downloadManager.cancel(id);
+    }
+
+    /*
+     * حذف کارِ پایانی‌شده از فهرست (پاک‌سازی کامل فایل ناقص کارِ ناموفق).
+     */
+    @DELETE
+    @Path("download-jobs/{id}")
+    public Response removeDownloadJob(@PathParam("id") String id) throws Exception {
+        checkAdministrator();
+        downloadManager.remove(id);
+        return Response.noContent().build();
     }
 
     @GET

@@ -984,6 +984,15 @@ public final class Keys {
             "./data/offline-maps");
 
     /**
+     * Maximum number of concurrent server-side offline map downloads. Additional
+     * download jobs are queued and start as soon as a slot becomes available.
+     */
+    public static final ConfigKey<Integer> OFFLINE_MAPS_DOWNLOAD_CONCURRENCY = new IntegerConfigKey(
+            "offlineMaps.downloadConcurrency",
+            List.of(KeyType.CONFIG),
+            2);
+
+    /**
      * WebSocket connection timeout in milliseconds. Default timeout is 5 minutes.
      */
     public static final ConfigKey<Long> WEB_TIMEOUT = new LongConfigKey(
