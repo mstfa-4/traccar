@@ -10,6 +10,7 @@ import org.traccar.config.Config;
 import org.traccar.config.Keys;
 import org.traccar.model.User;
 import org.traccar.offlinemap.OfflineMapDownloadManager;
+import org.traccar.offlinemap.PMTilesArchive;
 import org.traccar.storage.StorageException;
 
 import jakarta.inject.Inject;
@@ -138,6 +139,24 @@ public class OfflineMapResource extends BaseResource {
             throw new IllegalArgumentException("Invalid offline map file name");
         }
         return name;
+    }
+
+    /*
+     * باز کردن آرشیو PMTiles برای ارائهٔ سمت-سرورِ کاشی‌ها. نام میتواند با
+     * پسوند .pmtiles باشد یا بدون آن (شناسهٔ پایه)؛ در هر دو حالت به نام
+     * کامل فایل تبدیل میشود. اگر فایل یک آرشیو PMTiles معتبر نباشد خطای
+     * 422 برگردانده میشود تا کلاینت به مسیر جایگزین (pmtiles://) بازگردد.
+     */
+    private PMTilesArchive openArchive(String name) throws Exception {
+        String base = safeName(name);
+        if (!base.toLowerCase(Locale.ROOT).endsWith(".pmtiles")) {
+            base = base + ".pmtiles";
+        }
+        java.nio.file.Path archive = file(base);
+        if (!Files.isRegularFile(archive)) {
+            return null;
+        }
+        return PMTilesArchive.getInstance(archive);
     }
 
     private java.nio.file.Path file(String name) {
@@ -389,13 +408,110 @@ public class OfflineMapResource extends BaseResource {
     @GET
     @Path("{name}/style")
     @Produces(MediaType.APPLICATION_JSON)
-    public Response getStyle(@PathParam("name") String name) throws Exception {
+    public Response getStyle(@PathParam("name") String name,
+            @HeaderParam("If-None-Match") String ifNoneMatch) throws Exception {
         java.nio.file.Path style = file(name + ".json");
         if (!Files.isRegularFile(style)) {
             return Response.status(Response.Status.NOT_FOUND).build();
         }
+        String etag = "\"" + Files.size(style) + "-" + Files.getLastModifiedTime(style).toMillis() + "\"";
+        if (etag.equals(ifNoneMatch)) {
+            return Response.notModified().header("Etag", etag).build();
+        }
         StreamingOutput stream = output -> Files.copy(style, output);
-        return Response.ok(stream, MediaType.APPLICATION_JSON).build();
+        return Response.ok(stream, MediaType.APPLICATION_JSON)
+                .header("Etag", etag)
+                .header("Cache-Control", "no-cache")
+                .build();
+    }
+
+    /*
+     * TileJSON برای نقشههای آفلاین (بهینهسازی سرعت بارگذاری):
+     *
+     * بهجای آنکه مرورگر خودش با درخواستهای Range فایل عظیم pmtiles را
+     * جستجو کند (هدر + پوشههای ریشه و برگ + داده کاشی = ۲ تا ۳ درخواست
+     * برای هر کاشی و بدون هیچ کش مرورگری)، سرور آرشیو را میخواند و هر
+     * کاشی را با یک پاسخ HTTP کامل و قابلکش ارائه میکند. این نقطهٔ
+     * پایانی، مشخصات کاشیها (زوم، محدوده) و نشانی نسخهگذاریشدهٔ آنها را
+     * میدهد؛ پارامتر ?v= بر اساس اثر انگشت فایل است تا با جایگزینی
+     * نقشه، نشانی کاشیها تغییر کند و کشهای قبلی بهطور خودکار بیاعتبار
+     * شوند.
+     */
+    @GET
+    @Path("{name}/tilejson")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response getTileJson(@PathParam("name") String name,
+            @HeaderParam("If-None-Match") String ifNoneMatch) throws Exception {
+        PMTilesArchive archive = openArchive(name);
+        if (archive == null) {
+            return Response.status(Response.Status.NOT_FOUND).build();
+        }
+        if (!archive.isTileServingSupported()) {
+            return Response.status(Response.Status.NOT_IMPLEMENTED).build();
+        }
+        String etag = "\"" + archive.getFingerprint() + "\"";
+        if (etag.equals(ifNoneMatch)) {
+            return Response.notModified().header("Etag", etag).build();
+        }
+        String base = name.toLowerCase(Locale.ROOT).endsWith(".pmtiles") ? name : name + ".pmtiles";
+        PMTilesArchive.Header header = archive.getHeader();
+        Map<String, Object> tileJson = new LinkedHashMap<>();
+        tileJson.put("tilejson", "3.0.0");
+        tileJson.put("scheme", "xyz");
+        tileJson.put("tiles", List.of("api/offline-maps/" + base
+                + "/tiles/{z}/{x}/{y}?v=" + archive.getFingerprint()));
+        tileJson.put("minzoom", (int) header.minZoom());
+        tileJson.put("maxzoom", (int) header.maxZoom());
+        tileJson.put("bounds", List.of(
+                header.minLon(), header.minLat(), header.maxLon(), header.maxLat()));
+        tileJson.put("attribution", "© OpenStreetMap contributors");
+        return Response.ok(tileJson)
+                .header("Etag", etag)
+                .header("Cache-Control", "no-cache")
+                .build();
+    }
+
+    /*
+     * ارائهٔ تکتک کاشیها از آرشیو PMTiles روی سرور:
+     *
+     * هر کاشی با یک پاسخ کامل 200 (و نه 206 جزئی) ارائه میشود؛ بنابراین
+     * مرورگر و Service Worker میتوانند آن را برای مدت طولانی کش کنند
+     * (Cache-Control immutable + ETag برای اعتبارسنجی 304). کاشیهای MVT
+     * داخل آرشیوهای پروتومپس با gzip فشرده شدهاند؛ همان بایتهای فشرده
+     * با Content-Encoding: gzip تحویل میشوند تا بدون بازکردن فشردهسازیِ
+     * سمت سرور، در مرورگر باز شوند. بارگذاری تکراری نقشه برای هر کاربر
+     * تقریباً به صفر درخواست شبکهای میرسد.
+     */
+    @GET
+    @Path("{name}/tiles/{z}/{x}/{y}")
+    public Response getTile(@PathParam("name") String name,
+            @PathParam("z") int z, @PathParam("x") long x, @PathParam("y") long y,
+            @HeaderParam("If-None-Match") String ifNoneMatch) throws Exception {
+        PMTilesArchive archive = openArchive(name);
+        if (archive == null || !archive.isTileServingSupported()) {
+            return Response.status(Response.Status.NOT_FOUND)
+                    .header("Cache-Control", "no-store").build();
+        }
+        String etag = "\"" + archive.getFingerprint() + "\"";
+        if (etag.equals(ifNoneMatch)) {
+            return Response.notModified()
+                    .header("Etag", etag)
+                    .header("Cache-Control", "public, max-age=31536000, immutable")
+                    .build();
+        }
+        byte[] data = archive.getTile(z, x, y);
+        if (data == null) {
+            return Response.status(Response.Status.NOT_FOUND)
+                    .header("Cache-Control", "no-store").build();
+        }
+        Response.ResponseBuilder builder = Response.ok(data)
+                .type(archive.getTileContentType())
+                .header("Etag", etag)
+                .header("Cache-Control", "public, max-age=31536000, immutable");
+        if (archive.isTileCompressionGzip()) {
+            builder.header("Content-Encoding", "gzip");
+        }
+        return builder.build();
     }
 
     @GET
@@ -447,7 +563,15 @@ public class OfflineMapResource extends BaseResource {
                 .entity(stream).type("application/vnd.pmtiles")
                 .header("Accept-Ranges", "bytes")
                 .header("Content-Length", length)
-                .header("Content-Disposition", "inline; filename=\"" + filename + "\"");
+                .header("Content-Disposition", "inline; filename=\"" + filename + "\"")
+                /*
+                 * هدرهای کش برای مسیر جایگزین pmtiles://: کتابخانهٔ pmtiles
+                 * مقدار ETag پاسخها را چک میکند و مرورگر هم میتواند
+                 * بخشهای تکراری را از کش HTTP بخواند؛ بنابراین مرورهای بعدی
+                 * سریعتر میشوند.
+                 */
+                .header("Etag", "\"" + size + "-" + Files.getLastModifiedTime(archive).toMillis() + "\"")
+                .header("Cache-Control", "max-age=3600");
         if (partial) {
             builder.header("Content-Range", "bytes " + start + "-" + end + "/" + size);
         }
@@ -463,6 +587,11 @@ public class OfflineMapResource extends BaseResource {
             throw new IllegalArgumentException("Only PMTiles archives can be removed here");
         }
         Files.deleteIfExists(file(safe));
+        /*
+         * نمونهٔ کششدهٔ آرشیو باید آزاد شود تا هدر/پوشههای موجودی از فایل
+         * حذفشده دوباره استفاده نشوند.
+         */
+        PMTilesArchive.close(file(safe));
         String base = safe.substring(0, safe.length() - ".pmtiles".length());
         Files.deleteIfExists(file(base + ".json"));
         return Response.noContent().build();
