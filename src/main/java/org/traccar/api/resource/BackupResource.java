@@ -26,7 +26,9 @@ import org.traccar.storage.StorageException;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.HeaderParam;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
@@ -38,13 +40,17 @@ import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.StreamingOutput;
 import java.io.File;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 // NOTE: jakarta.ws.rs.Path is imported above, so the java.nio.file.Path type
 // must always be referenced with its fully qualified name to stay unambiguous.
-import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -82,6 +88,10 @@ public class BackupResource extends BaseResource {
     private static final String DEFAULT_BACKUP_SCRIPT = "/usr/local/bin/traccar-backup.sh";
     private static final String OPTIONS_FILE_NAME = "backup-options.conf";
     private static final Pattern SAFE_NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");
+    /* Single HTTP Range ("bytes=start-end", "bytes=start-", "bytes=-suffix").
+     * Multi-range requests are never matched and are served as a full 200. */
+    private static final Pattern RANGE_PATTERN = Pattern.compile("bytes=\\d*-\\d*");
+    private static final long DELETE_TIMEOUT_MILLIS = 30000;
 
     @Inject
     private Config config;
@@ -106,6 +116,49 @@ public class BackupResource extends BaseResource {
 
     private File getProgressFile() throws IOException {
         return new File(getBackupDirectory(), "backup-progress.txt");
+    }
+
+    /*
+     * Validates and returns the backup script, or fails with a clear error.
+     * Shared by the manual-run and the delete endpoints.
+     */
+    private File requireBackupScript() throws IOException {
+        File script = getBackupScript().getCanonicalFile();
+        if (!script.isFile() || !script.canExecute()) {
+            throw new WebApplicationException(
+                    "Backup script is missing or not executable: " + script,
+                    Response.Status.INTERNAL_SERVER_ERROR);
+        }
+        return script;
+    }
+
+    /*
+     * Builds the command prefix for invoking the backup script: through
+     * "sudo -n" when the service runs as a non-root user (the sudoers rule
+     * allows exactly this script as root without a password), directly
+     * otherwise. Used by BOTH the run and the delete endpoints.
+     */
+    private List<String> scriptInvocation(File script, String... arguments) {
+        List<String> command = new ArrayList<>();
+        if (!"root".equals(System.getProperty("user.name"))) {
+            File sudo = new File("/usr/bin/sudo");
+            if (!sudo.isFile()) {
+                sudo = new File("/bin/sudo");
+            }
+            if (!sudo.isFile()) {
+                throw new WebApplicationException(
+                        "The sudo command is not installed on the server, but the Traccar "
+                                + "service runs as the non-root user '" + System.getProperty("user.name")
+                                + "'. Install sudo and add the backup sudoers rule (see "
+                                + "setup/traccar-backup-sudoers in the server repository).",
+                        Response.Status.INTERNAL_SERVER_ERROR);
+            }
+            command.add(sudo.getAbsolutePath());
+            command.add("-n");
+        }
+        command.add(script.getAbsolutePath());
+        command.addAll(Arrays.asList(arguments));
+        return command;
     }
 
     /*
@@ -212,6 +265,40 @@ public class BackupResource extends BaseResource {
 
     private boolean isProcessAlive(long pid) {
         return pid > 0 && ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false);
+    }
+
+    /*
+     * Bounded copy from a byte offset — used for HTTP Range requests so that a
+     * huge archive behind a reverse proxy or CDN can be fetched and resumed in
+     * chunks instead of one fragile multi-gigabyte response.
+     */
+    private void copyByteRange(java.nio.file.Path file, long start, long length,
+            OutputStream output) throws IOException {
+        try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
+            channel.position(start);
+            ByteBuffer buffer = ByteBuffer.allocate(64 * 1024);
+            long remaining = length;
+            while (remaining > 0) {
+                buffer.clear();
+                if (buffer.remaining() > remaining) {
+                    buffer.limit((int) remaining);
+                }
+                int read = channel.read(buffer);
+                if (read < 0) {
+                    break;
+                }
+                output.write(buffer.array(), 0, read);
+                remaining -= read;
+            }
+        }
+    }
+
+    private Long tryParseLong(String value) {
+        try {
+            return Long.parseLong(value);
+        } catch (NumberFormatException error) {
+            return null;
+        }
     }
 
     /**
@@ -336,12 +423,7 @@ public class BackupResource extends BaseResource {
         permissionsService.checkAdmin(getUserId());
 
         File directory = getBackupDirectory();
-        File script = getBackupScript().getCanonicalFile();
-        if (!script.isFile() || !script.canExecute()) {
-            throw new WebApplicationException(
-                    "Backup script is missing or not executable: " + script,
-                    Response.Status.INTERNAL_SERVER_ERROR);
-        }
+        File script = requireBackupScript();
 
         Map<String, Object> current = readProgress();
         String currentStatus = String.valueOf(current.get("status"));
@@ -360,31 +442,12 @@ public class BackupResource extends BaseResource {
         }
 
         java.nio.file.Path optionsFile = getOptionsFile();
-
-        boolean runningAsRoot = "root".equals(System.getProperty("user.name"));
-        List<String> command = new ArrayList<>();
-        if (!runningAsRoot) {
-            File sudo = new File("/usr/bin/sudo");
-            if (!sudo.isFile()) {
-                sudo = new File("/bin/sudo");
-            }
-            if (!sudo.isFile()) {
-                throw new WebApplicationException(
-                        "The sudo command is not installed on the server, but the Traccar "
-                                + "service runs as the non-root user '" + System.getProperty("user.name")
-                                + "'. Install sudo and add the backup sudoers rule (see "
-                                + "setup/traccar-backup-sudoers in the server repository).",
-                        Response.Status.INTERNAL_SERVER_ERROR);
-            }
-            command.add(sudo.getAbsolutePath());
-            command.add("-n");
-        }
-        command.add(script.getAbsolutePath());
         // Pass configured paths as arguments because sudo may sanitize the
         // environment and drop BACKUP_DIR / BACKUP_PROGRESS_FILE.
-        command.add(directory.getAbsolutePath());
-        command.add(getProgressFile().getAbsolutePath());
-        command.add(optionsFile.toString());
+        List<String> command = scriptInvocation(script,
+                directory.getAbsolutePath(),
+                getProgressFile().getAbsolutePath(),
+                optionsFile.toString());
 
         // The API user may not have write access to the root-owned backup
         // directory. Keep launcher diagnostics in the system temp directory;
@@ -442,10 +505,20 @@ public class BackupResource extends BaseResource {
         return Response.status(Response.Status.ACCEPTED).entity(result).build();
     }
 
+    /*
+     * All the checks that can fail are done BEFORE the first byte of the
+     * entity is committed: once the 200/206 headers are on the wire, an error
+     * can only abort the connection, which the browser reports as the useless
+     * "ERR_INVALID_RESPONSE" behind a reverse proxy or CDN. Readability of the
+     * archive is therefore checked explicitly, and HTTP Range support lets a
+     * huge archive be fetched (and resumed) in chunks instead of one fragile
+     * multi-gigabyte response.
+     */
     @GET
     @Path("{name}")
     @Produces(MediaType.APPLICATION_OCTET_STREAM)
-    public Response download(@PathParam("name") String name) throws StorageException, IOException {
+    public Response download(@PathParam("name") String name,
+            @HeaderParam("Range") String range) throws StorageException, IOException {
         permissionsService.checkAdmin(getUserId());
 
         if (name == null || !SAFE_NAME.matcher(name).matches() || !name.endsWith(".tar.gz")) {
@@ -458,11 +531,155 @@ public class BackupResource extends BaseResource {
             throw new WebApplicationException(Response.status(Response.Status.NOT_FOUND).build());
         }
 
-        StreamingOutput stream = (output) -> Files.copy(file.toPath(), output);
+        java.nio.file.Path filePath = file.toPath();
+        if (!Files.isReadable(filePath)) {
+            LOGGER.warn("Backup download denied: {} is not readable by the service user", file);
+            throw new WebApplicationException(
+                    "Backup file is not readable by the Traccar service user. Run "
+                            + "'chmod 0755 " + directory + " && chmod 0644 " + file + "' (or update "
+                            + "traccar-backup.sh to v4, which sets these permissions automatically).",
+                    Response.Status.FORBIDDEN);
+        }
 
-        return Response.ok(stream)
+        long fileSize = Files.size(filePath);
+
+        long start = 0;
+        long end = fileSize - 1;
+        boolean partial = false;
+        String normalizedRange = range != null ? range.strip() : "";
+        if (RANGE_PATTERN.matcher(normalizedRange).matches()
+                && !normalizedRange.equals("bytes=")) {
+            String[] bounds = normalizedRange.substring("bytes=".length()).split("-", -1);
+            String startToken = bounds[0].strip();
+            String endToken = bounds[1].strip();
+            Long startValue = startToken.isEmpty() ? 0L : tryParseLong(startToken);
+            Long endValue = endToken.isEmpty() ? null : tryParseLong(endToken);
+            if (startValue != null) {
+                if (startToken.isEmpty()) {
+                    // suffix form "bytes=-N": the final N bytes of the file
+                    long suffix = endValue != null ? endValue : 0;
+                    if (suffix > 0) {
+                        start = Math.max(0, fileSize - suffix);
+                        end = fileSize - 1;
+                        partial = true;
+                    }
+                } else {
+                    long lastByte = endValue != null ? Math.min(endValue, fileSize - 1) : fileSize - 1;
+                    if (startValue <= lastByte && startValue < fileSize) {
+                        start = startValue;
+                        end = lastByte;
+                        partial = true;
+                    } else {
+                        throw new WebApplicationException(Response
+                                .status(Response.Status.REQUESTED_RANGE_NOT_SATISFIABLE)
+                                .header("Content-Range", "bytes */" + fileSize)
+                                .build());
+                    }
+                }
+            }
+            // Anything malformed (unparsable numbers, "bytes=-") is ignored:
+            // the full archive is served with 200, as RFC 9110 allows.
+        }
+
+        long contentLength = end - start + 1;
+
+        Response.ResponseBuilder response = Response
+                .ok((StreamingOutput) output -> {
+                    if (partial) {
+                        copyByteRange(filePath, start, contentLength, output);
+                    } else {
+                        Files.copy(filePath, output);
+                    }
+                })
                 .header("Content-Disposition", "attachment; filename=\"" + file.getName() + "\"")
-                .header("Content-Length", file.length())
-                .build();
+                .header("Content-Length", contentLength)
+                .header("Accept-Ranges", "bytes");
+        if (partial) {
+            response = response
+                    .status(Response.Status.PARTIAL_CONTENT)
+                    .header("Content-Range", "bytes " + start + "-" + end + "/" + fileSize);
+        }
+        LOGGER.info("Backup download: {} ({} bytes, range {}) for user {}",
+                name, contentLength, partial ? normalizedRange : "full", getUserId());
+        return response.build();
+    }
+
+    /*
+     * Deletes one archive through the same sudoers-restricted backup script
+     * the run endpoint uses: as root (or via sudo) with the "--delete" mode,
+     * so the service user never needs write access to the root-owned backup
+     * directory and NO sudo/root password ever travels through the API. The
+     * script re-validates the name and refuses to touch anything outside the
+     * backup directory.
+     */
+    @DELETE
+    @Path("{name}")
+    public Map<String, Object> delete(@PathParam("name") String name)
+            throws StorageException, IOException {
+        permissionsService.checkAdmin(getUserId());
+
+        if (name == null || !SAFE_NAME.matcher(name).matches() || !name.endsWith(".tar.gz")) {
+            throw new BadRequestException("Invalid backup file name");
+        }
+
+        Map<String, Object> current = readProgress();
+        if ("running".equals(current.get("status"))
+                && isProcessAlive(parseLong(String.valueOf(current.get("pid"))))) {
+            throw new WebApplicationException(
+                    "A backup is currently running; deleting archives is disabled until it finishes",
+                    Response.Status.CONFLICT);
+        }
+
+        File directory = getBackupDirectory();
+        File file = new File(directory, name).getCanonicalFile();
+        if (!file.getPath().startsWith(directory.getPath() + File.separator) || !file.isFile()) {
+            throw new WebApplicationException(Response.status(Response.Status.NOT_FOUND).build());
+        }
+
+        File script = requireBackupScript();
+        List<String> command = scriptInvocation(script,
+                "--delete", directory.getAbsolutePath(), name);
+
+        ProcessBuilder builder = new ProcessBuilder(command);
+        builder.redirectErrorStream(true);
+        Process process = builder.start();
+        boolean finished;
+        try {
+            finished = process.waitFor(DELETE_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            process.destroyForcibly();
+            throw new WebApplicationException("Interrupted while deleting backup",
+                    Response.Status.INTERNAL_SERVER_ERROR);
+        }
+        if (!finished) {
+            process.destroyForcibly();
+            throw new WebApplicationException(
+                    "Backup deletion timed out after " + DELETE_TIMEOUT_MILLIS / 1000 + " seconds",
+                    Response.Status.INTERNAL_SERVER_ERROR);
+        }
+        // The delete mode prints a few short lines only, so reading the pipe
+        // after waitFor cannot deadlock (the output fits the pipe buffer).
+        String output;
+        try (var stream = process.getInputStream()) {
+            output = new String(stream.readAllBytes(), StandardCharsets.UTF_8).strip();
+        }
+        int exitCode = process.exitValue();
+        if (exitCode != 0) {
+            // A pre-v4 script treats "--delete" as a backup directory and
+            // fails loudly here — surface the script output so the admin
+            // knows to deploy the updated script.
+            LOGGER.warn("Backup deletion of {} failed with exit {}: {}", name, exitCode, output);
+            throw new WebApplicationException(
+                    "Backup deletion failed (exit code " + exitCode + ")"
+                            + (output.isBlank() ? ". Check the server log." : ": " + output),
+                    Response.Status.INTERNAL_SERVER_ERROR);
+        }
+
+        LOGGER.info("Backup archive {} deleted by user {}", name, getUserId());
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("ok", true);
+        result.put("name", name);
+        return result;
     }
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# traccar-backup.sh — v3 (offline maps toggle)
+# traccar-backup.sh — v4 (web download + web delete)
 #
 # Shared automatic/manual backup implementation for the Traccar fork.
 # The API (BackupResource) invokes this same script through sudo; the nightly
@@ -35,7 +35,29 @@
 #   nightly backup that would otherwise hit ENOSPC. The same file governs the
 #   nightly cron backup, so the web switch controls both backup paths.
 #
+# New in v4 (web download fix + web delete):
+#   1. Deterministic permissions: the backup directory (0755) and every
+#      archive (0644) are chmod'ed explicitly. Archives created by root via
+#      sudo were readable anyway (umask 022), but a directory that predates
+#      this script with a restrictive mode made the web download endpoint
+#      abort mid-stream — the browser only shows a useless ERR_INVALID_RESPONSE.
+#   2. "traccar-backup.sh --delete BACKUP_DIR NAME" removes ONE archive after
+#      validating the name, checking canonical containment inside BACKUP_DIR
+#      and refusing while a backup is running. The API DELETE endpoint invokes
+#      it through the existing sudoers rule, so no root/sudo password ever
+#      travels through the web server, and every deletion is audited in
+#      backup.log.
+#
 set -Eeuo pipefail
+
+# v4: the --delete flag is parsed before any other argument so the existing
+# positional contract for backup runs (dir, progress file, options file)
+# stays untouched.
+DELETE_MODE=0
+if [[ "${1:-}" == "--delete" ]]; then
+  DELETE_MODE=1
+  shift
+fi
 
 BACKUP_DIR="${1:-${BACKUP_DIR:-/var/backups/traccar}}"
 DEPLOY="${DEPLOY:-/opt/traccar}"
@@ -52,8 +74,59 @@ DB_TYPE_OVERRIDE="${DB_TYPE:-}"               # h2 | postgresql; default: auto-d
 MIN_FREE_MARGIN_MB="${BACKUP_MIN_FREE_MARGIN_MB:-512}"
 LOG_MAX_BYTES="${BACKUP_LOG_MAX_BYTES:-10485760}"
 
+# ─── v4: --delete mode ────────────────────────────────────────────────────────
+# Usage: traccar-backup.sh --delete BACKUP_DIR NAME
+# Runs BEFORE the backup machinery (umask/locking/log redirect/progress file)
+# starts, so a deletion can never interfere with a backup's bookkeeping. The
+# Java API builds this invocation with the same sudoers-restricted rule that
+# the manual backup uses.
+if [[ "$DELETE_MODE" == "1" ]]; then
+
+  fail_delete() {
+    echo "delete failed: $1" >&2
+    exit 3
+  }
+
+  DELETE_NAME="${2:-}"
+  [[ -n "$DELETE_NAME" ]] || fail_delete "usage: traccar-backup.sh --delete BACKUP_DIR NAME"
+  [[ -d "$BACKUP_DIR" ]] || fail_delete "backup directory does not exist: $BACKUP_DIR"
+  [[ "$DELETE_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*\.tar\.gz$ ]] \
+    || fail_delete "invalid archive name: $DELETE_NAME"
+
+  # Refuse while a backup is running (progress state + live pid).
+  PROGRESS_FILE="$BACKUP_DIR/backup-progress.txt"
+  if [[ -r "$PROGRESS_FILE" ]]; then
+    _del_state="$(awk -F'|' 'NR==1 { print $2 }' "$PROGRESS_FILE" 2>/dev/null || true)"
+    _del_pid="$(awk -F'|' 'NR==1 { print $5 }' "$PROGRESS_FILE" 2>/dev/null | tr -d '[:space:]' || true)"
+    if [[ "$_del_state" == "running" && "$_del_pid" =~ ^[0-9]+$ ]] && kill -0 "$_del_pid" 2>/dev/null; then
+      fail_delete "a backup is currently running (pid $_del_pid); try again later"
+    fi
+  fi
+
+  # Containment: the canonical path must resolve INSIDE the backup directory.
+  _dir_canon="$(readlink -f -- "$BACKUP_DIR")"
+  _target_canon="$(readlink -f -- "$BACKUP_DIR/$DELETE_NAME" 2>/dev/null || true)"
+  [[ -n "$_target_canon" && "$_target_canon" == "$_dir_canon/"* ]] \
+    || fail_delete "archive resolves outside the backup directory"
+  [[ -f "$_target_canon" && "$(basename "$_target_canon")" == "$DELETE_NAME" ]] \
+    || fail_delete "archive not found: $DELETE_NAME"
+
+  _freed="$(du -B1 "$_target_canon" 2>/dev/null | awk 'NR==1 { print $1 }' || true)"
+  _freed="${_freed:-0}"
+  rm -f -- "$_target_canon"
+  printf '%s — delete: %s (freed %s MB, by %s)\n' \
+    "$(date '+%F %T')" "$DELETE_NAME" "$((_freed / 1048576))" \
+    "${SUDO_USER:-$(id -un 2>/dev/null || echo unknown)}" >> "$BACKUP_DIR/backup.log"
+  echo "deleted: $DELETE_NAME (freed $((_freed / 1048576)) MB)"
+  exit 0
+fi
+
 umask 022
 mkdir -p "$BACKUP_DIR"
+# v4: deterministic directory permissions. The web download endpoint reads
+# these archives as the (non-root) service user; a restrictive inherited mode
+# on a pre-existing directory would break the download mid-stream.
+chmod 0755 "$BACKUP_DIR" 2>/dev/null || true
 
 # Rotate backup.log before attaching to it, so one oversized log can never
 # grow unbounded (rotation races are harmless: worst case it rotates twice).
@@ -357,6 +430,10 @@ fi
 # 5) Build the final archive and verify that it can be read completely.
 write_progress "running" 88 "Creating final backup archive"
 tar czf "$OUT" -C "$TMP" .
+# v4: deterministic archive permissions so the web download endpoint (running
+# as the service user) can read root-created archives. Best-effort: a chmod
+# failure must not fail an otherwise complete backup.
+chmod 0644 "$OUT" 2>/dev/null || echo "WARNING: could not chmod 0644 $OUT"
 write_progress "running" 93 "Checking archive integrity"
 tar tzf "$OUT" > /dev/null
 echo "archive integrity: OK"
