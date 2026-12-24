@@ -583,12 +583,20 @@ public class BackupResource extends BaseResource {
 
         long contentLength = end - start + 1;
 
+        // A StreamingOutput lambda can only capture final or effectively
+        // final local variables, and the Range parsing above mutates "start"
+        // and "partial"; snapshot the resolved values here once.
+        final java.nio.file.Path archiveFile = filePath;
+        final boolean rangePartial = partial;
+        final long rangeStart = start;
+        final long rangeLength = contentLength;
+
         Response.ResponseBuilder response = Response
                 .ok((StreamingOutput) output -> {
-                    if (partial) {
-                        copyByteRange(filePath, start, contentLength, output);
+                    if (rangePartial) {
+                        copyByteRange(archiveFile, rangeStart, rangeLength, output);
                     } else {
-                        Files.copy(filePath, output);
+                        Files.copy(archiveFile, output);
                     }
                 })
                 .header("Content-Disposition", "attachment; filename=\"" + file.getName() + "\"")

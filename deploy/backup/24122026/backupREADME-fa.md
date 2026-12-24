@@ -203,3 +203,16 @@ location /api/ {
 ```
 
 سطح اطمینان: v4 در sandbox با ۲۳ سناریو پاس شد (اجرای کامل بکاپ با systemctl شبیه‌سازی‌شده + مجوز 0755/0644 + ۱۶ سناریوی حذف: مسیر موفق، آرگومان گمشده، نام نامعتبر، فرار symlink، فایل ناموجود، محافظت progress-file، رد حین اجرا با pid زنده، اجازه با pid مرده، پوشه‌ی ناموجود و …). سمت جاوا: endpoint دانلود با پیش‌بازرسی/Range/لاگ بازنویسی و `DELETE` اضافه شد؛ سمت وب: دکمه‌ی سطل زباله + مودال تأیید فارسی اضافه و eslint و build کامل پاس شد.
+
+### ۷.۵) اصلاح کامپایل جاوا در v4 (lambda capture)
+
+اگر هنگام بیلد با این خطا روبه‌رو شدید:
+
+```
+error: local variables referenced from a lambda expression must be final or effectively final
+    if (partial) {
+        ^
+error: ... copyByteRange(filePath, start, contentLength, output);
+```
+
+علت این بود که متد `download` در `BackupResource.java` مقادیر `partial` و `start` را داخل lambda‌ی `StreamingOutput` می‌گرفت، در حالی که تجزیه‌ی HTTP Range همان دو متغیر را بعداً بازنویسی می‌کند. اصلاح: پیش از ساخت پاسخ، چهار «snapshot» نهایی (`archiveFile`، `rangePartial`، `rangeStart`، `rangeLength`) ساخته می‌شود و lambda فقط همان‌ها را می‌گیرد. رفتار دانلود (200 کامل / 206 تکه‌ای / 416) دقیقاً همان قبلی است. فایل جاریِ این بسته کاملاً اصلاح‌شده است — فقط آن را جایگزین کنید و دوباره `./gradlew assemble` بزنید.
