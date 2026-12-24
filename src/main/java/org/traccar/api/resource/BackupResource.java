@@ -41,8 +41,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
-import java.nio.file.Path;
 import java.nio.file.Paths;
+// NOTE: jakarta.ws.rs.Path is imported above, so the java.nio.file.Path type
+// must always be referenced with its fully qualified name to stay unambiguous.
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
@@ -114,11 +115,11 @@ public class BackupResource extends BaseResource {
      * service. Resolved relative to the working directory exactly like the
      * default offlineMaps.path ("./data/offline-maps") is.
      */
-    private Path getOptionsFile() {
+    private java.nio.file.Path getOptionsFile() {
         return Paths.get("data", OPTIONS_FILE_NAME).toAbsolutePath().normalize();
     }
 
-    private Path getOfflineMapsPath() {
+    private java.nio.file.Path getOfflineMapsPath() {
         return Paths.get(config.getString(Keys.OFFLINE_MAPS_PATH)).toAbsolutePath().normalize();
     }
 
@@ -128,7 +129,7 @@ public class BackupResource extends BaseResource {
      * large map archives unless the administrator turns the switch on.
      */
     private boolean readIncludeOfflineMapsFlag() {
-        Path file = getOptionsFile();
+        java.nio.file.Path file = getOptionsFile();
         try {
             if (!Files.isRegularFile(file)) {
                 return false;
@@ -160,9 +161,9 @@ public class BackupResource extends BaseResource {
      * by root regardless of the umask of the service user.
      */
     private void writeOptionsFile(boolean includeOfflineMaps) throws IOException {
-        Path file = getOptionsFile();
+        java.nio.file.Path file = getOptionsFile();
         Files.createDirectories(file.getParent());
-        Path temp = Files.createTempFile(file.getParent(), OPTIONS_FILE_NAME, ".tmp");
+        java.nio.file.Path temp = Files.createTempFile(file.getParent(), OPTIONS_FILE_NAME, ".tmp");
         String content = "# Managed by Traccar (settings/backups). Read by traccar-backup.sh for\n"
                 + "# BOTH the manual backup (web UI) and the automatic nightly backup.\n"
                 + "# INCLUDE_OFFLINE_MAPS=1 -> offline map files are archived.\n"
@@ -182,7 +183,7 @@ public class BackupResource extends BaseResource {
         }
     }
 
-    private long getOfflineMapsSize(Path directory) {
+    private long getOfflineMapsSize(java.nio.file.Path directory) {
         if (directory == null || !Files.isDirectory(directory)) {
             return 0;
         }
@@ -201,7 +202,7 @@ public class BackupResource extends BaseResource {
     }
 
     private Map<String, Object> optionsMap(boolean includeOfflineMaps) {
-        Path mapsPath = getOfflineMapsPath();
+        java.nio.file.Path mapsPath = getOfflineMapsPath();
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("includeOfflineMaps", includeOfflineMaps);
         result.put("offlineMapsPath", Files.isDirectory(mapsPath) ? mapsPath.toString() : null);
@@ -358,7 +359,7 @@ public class BackupResource extends BaseResource {
             LOGGER.warn("Unable to refresh backup options file before manual backup", error);
         }
 
-        Path optionsFile = getOptionsFile();
+        java.nio.file.Path optionsFile = getOptionsFile();
 
         boolean runningAsRoot = "root".equals(System.getProperty("user.name"));
         List<String> command = new ArrayList<>();
