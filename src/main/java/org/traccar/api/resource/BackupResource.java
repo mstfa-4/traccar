@@ -1,5 +1,6 @@
 /*
- * Copyright 2026 - Traccar fork customization (backup list, download and manual run API)
+ * Copyright 2026 - Traccar fork customization (backup list, download, manual
+ * run and backup options API)
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -15,13 +16,19 @@
  */
 package org.traccar.api.resource;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.traccar.api.BaseResource;
 import org.traccar.config.Config;
+import org.traccar.config.Keys;
 import org.traccar.storage.StorageException;
 
 import jakarta.inject.Inject;
+import jakarta.ws.rs.BadRequestException;
+import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
+import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
@@ -32,7 +39,12 @@ import jakarta.ws.rs.core.StreamingOutput;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -45,17 +57,29 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Admin-only REST API for listing, downloading and manually starting Traccar
- * backups. Automatic and manual backups use the same shell script and archive
- * format. The directory defaults to /var/backups/traccar and can be overridden
- * with backup.path in traccar.xml. The executable can be overridden with
- * backup.script (default /usr/local/bin/traccar-backup.sh).
+ * backups, plus the backup options endpoint that controls whether offline map
+ * files are archived. Automatic and manual backups use the same shell script
+ * and archive format. The directory defaults to /var/backups/traccar and can
+ * be overridden with backup.path in traccar.xml. The executable can be
+ * overridden with backup.script (default /usr/local/bin/traccar-backup.sh).
+ *
+ * The "include offline maps" toggle is stored in a small options file inside
+ * the Traccar data folder (data/backup-options.conf) instead of the database:
+ * the nightly automatic backup runs traccar-backup.sh directly from cron as
+ * root, without going through this API, so the script must be able to read the
+ * current setting from disk even when Traccar is not involved. The backup
+ * script receives the exact file path as its third argument on manual runs and
+ * falls back to DEPLOY/data/backup-options.conf for the cron path.
  */
 @Path("backups")
 @Produces(MediaType.APPLICATION_JSON)
 public class BackupResource extends BaseResource {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(BackupResource.class);
+
     private static final String DEFAULT_BACKUP_PATH = "/var/backups/traccar";
     private static final String DEFAULT_BACKUP_SCRIPT = "/usr/local/bin/traccar-backup.sh";
+    private static final String OPTIONS_FILE_NAME = "backup-options.conf";
     private static final Pattern SAFE_NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");
 
     @Inject
@@ -81,6 +105,108 @@ public class BackupResource extends BaseResource {
 
     private File getProgressFile() throws IOException {
         return new File(getBackupDirectory(), "backup-progress.txt");
+    }
+
+    /*
+     * Options file lives in the Traccar data folder (same folder that holds the
+     * offline maps), which the service user always owns, so the toggle can be
+     * saved even when the root-owned backup directory is not writable by the
+     * service. Resolved relative to the working directory exactly like the
+     * default offlineMaps.path ("./data/offline-maps") is.
+     */
+    private Path getOptionsFile() {
+        return Paths.get("data", OPTIONS_FILE_NAME).toAbsolutePath().normalize();
+    }
+
+    private Path getOfflineMapsPath() {
+        return Paths.get(config.getString(Keys.OFFLINE_MAPS_PATH)).toAbsolutePath().normalize();
+    }
+
+    /*
+     * Missing file or missing key means OFF: the toggle defaults to excluded
+     * offline maps, so a fresh installation never inflates its backups with
+     * large map archives unless the administrator turns the switch on.
+     */
+    private boolean readIncludeOfflineMapsFlag() {
+        Path file = getOptionsFile();
+        try {
+            if (!Files.isRegularFile(file)) {
+                return false;
+            }
+            for (String rawLine : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+                String line = rawLine.strip();
+                if (line.isEmpty() || line.startsWith("#")) {
+                    continue;
+                }
+                int separator = line.indexOf('=');
+                if (separator <= 0) {
+                    continue;
+                }
+                String key = line.substring(0, separator).strip();
+                String value = line.substring(separator + 1).strip();
+                if ("INCLUDE_OFFLINE_MAPS".equals(key)) {
+                    return "1".equals(value) || "true".equalsIgnoreCase(value);
+                }
+            }
+        } catch (IOException error) {
+            LOGGER.warn("Unable to read backup options file {}", file, error);
+        }
+        return false;
+    }
+
+    /*
+     * Atomic rewrite (temp file + move) so a concurrently running backup script
+     * never reads a half-written options file. Mode 0644 keeps the file readable
+     * by root regardless of the umask of the service user.
+     */
+    private void writeOptionsFile(boolean includeOfflineMaps) throws IOException {
+        Path file = getOptionsFile();
+        Files.createDirectories(file.getParent());
+        Path temp = Files.createTempFile(file.getParent(), OPTIONS_FILE_NAME, ".tmp");
+        String content = "# Managed by Traccar (settings/backups). Read by traccar-backup.sh for\n"
+                + "# BOTH the manual backup (web UI) and the automatic nightly backup.\n"
+                + "# INCLUDE_OFFLINE_MAPS=1 -> offline map files are archived.\n"
+                + "# INCLUDE_OFFLINE_MAPS=0 (or missing file) -> offline map files are excluded.\n"
+                + "INCLUDE_OFFLINE_MAPS=" + (includeOfflineMaps ? "1" : "0") + "\n"
+                + "OFFLINE_MAPS_DIR=" + getOfflineMapsPath() + "\n";
+        Files.writeString(temp, content, StandardCharsets.UTF_8);
+        try {
+            Files.setPosixFilePermissions(temp, PosixFilePermissions.fromString("rw-r--r--"));
+        } catch (UnsupportedOperationException error) {
+            LOGGER.debug("POSIX permissions are not supported for {}", temp);
+        }
+        try {
+            Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException error) {
+            Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    private long getOfflineMapsSize(Path directory) {
+        if (directory == null || !Files.isDirectory(directory)) {
+            return 0;
+        }
+        try (var stream = Files.walk(directory)) {
+            return stream.filter(Files::isRegularFile).mapToLong(path -> {
+                try {
+                    return Files.size(path);
+                } catch (IOException error) {
+                    return 0;
+                }
+            }).sum();
+        } catch (IOException error) {
+            LOGGER.warn("Unable to measure offline maps folder {}", directory, error);
+            return 0;
+        }
+    }
+
+    private Map<String, Object> optionsMap(boolean includeOfflineMaps) {
+        Path mapsPath = getOfflineMapsPath();
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("includeOfflineMaps", includeOfflineMaps);
+        result.put("offlineMapsPath", Files.isDirectory(mapsPath) ? mapsPath.toString() : null);
+        result.put("offlineMapsSize", getOfflineMapsSize(mapsPath));
+        return result;
     }
 
     private boolean isProcessAlive(long pid) {
@@ -179,6 +305,30 @@ public class BackupResource extends BaseResource {
         return readProgress();
     }
 
+    @GET
+    @Path("options")
+    public Map<String, Object> getOptions() throws StorageException {
+        permissionsService.checkAdmin(getUserId());
+        return optionsMap(readIncludeOfflineMapsFlag());
+    }
+
+    @PUT
+    @Path("options")
+    @Consumes(MediaType.APPLICATION_JSON)
+    public Map<String, Object> updateOptions(Map<String, Object> settings)
+            throws StorageException, IOException {
+        permissionsService.checkAdmin(getUserId());
+
+        Object value = settings != null ? settings.get("includeOfflineMaps") : null;
+        if (!(value instanceof Boolean includeOfflineMaps)) {
+            throw new BadRequestException("includeOfflineMaps (boolean) is required");
+        }
+
+        writeOptionsFile(includeOfflineMaps);
+        LOGGER.info("Backup offline maps inclusion set to {} by user {}", includeOfflineMaps, getUserId());
+        return optionsMap(includeOfflineMaps);
+    }
+
     @POST
     @Path("run")
     public Response run() throws StorageException, IOException {
@@ -198,6 +348,17 @@ public class BackupResource extends BaseResource {
         if ("running".equals(currentStatus) && isProcessAlive(currentPid)) {
             return Response.status(Response.Status.ACCEPTED).entity(current).build();
         }
+
+        // Refresh the options file with the persisted toggle and the current
+        // offline maps path before launching the script. A failure here is not
+        // fatal: the script falls back to its own defaults and traccar.xml.
+        try {
+            writeOptionsFile(readIncludeOfflineMapsFlag());
+        } catch (IOException error) {
+            LOGGER.warn("Unable to refresh backup options file before manual backup", error);
+        }
+
+        Path optionsFile = getOptionsFile();
 
         boolean runningAsRoot = "root".equals(System.getProperty("user.name"));
         List<String> command = new ArrayList<>();
@@ -222,6 +383,7 @@ public class BackupResource extends BaseResource {
         // environment and drop BACKUP_DIR / BACKUP_PROGRESS_FILE.
         command.add(directory.getAbsolutePath());
         command.add(getProgressFile().getAbsolutePath());
+        command.add(optionsFile.toString());
 
         // The API user may not have write access to the root-owned backup
         // directory. Keep launcher diagnostics in the system temp directory;
@@ -233,6 +395,7 @@ public class BackupResource extends BaseResource {
         builder.redirectOutput(launchLog);
         builder.environment().put("BACKUP_DIR", directory.getAbsolutePath());
         builder.environment().put("BACKUP_PROGRESS_FILE", getProgressFile().getAbsolutePath());
+        builder.environment().put("BACKUP_OPTIONS_FILE", optionsFile.toString());
         Process process = builder.start();
 
         // Detect a missing sudoers permission or another immediate launcher
