@@ -180,4 +180,109 @@ public class PerformanceReportItem {
         this.maxSpeed = maxSpeed;
     }
 
+    /*
+     * Analytical (AI-estimated) additions. In the analytical mode the original
+     * no-data time is redistributed into moving / idle / stop according to the
+     * estimation, so the four main duration fields always add up to the whole
+     * range. The fields below keep the estimation transparent: how much
+     * no-data time was covered, how it was split, and how confident the
+     * estimator was.
+     */
+
+    /**
+     * True when this row was produced by the analytical mode and contains at
+     * least one estimated interval. Real-data rows keep it false.
+     */
+    private boolean estimated;
+
+    public boolean getEstimated() {
+        return estimated;
+    }
+
+    public void setEstimated(boolean estimated) {
+        this.estimated = estimated;
+    }
+
+    /**
+     * Portion of the original no-data time that the estimator was able to
+     * cover (in milliseconds). The remaining uncovered time stays in the
+     * noDataDuration field.
+     */
+    private long estimatedNoDataDuration;
+
+    public long getEstimatedNoDataDuration() {
+        return estimatedNoDataDuration;
+    }
+
+    public void setEstimatedNoDataDuration(long estimatedNoDataDuration) {
+        this.estimatedNoDataDuration = estimatedNoDataDuration;
+    }
+
+    /**
+     * Moving time that came from the estimation (subset of movingDuration).
+     */
+    private long estimatedMovingDuration;
+
+    public long getEstimatedMovingDuration() {
+        return estimatedMovingDuration;
+    }
+
+    public void setEstimatedMovingDuration(long estimatedMovingDuration) {
+        this.estimatedMovingDuration = estimatedMovingDuration;
+    }
+
+    /**
+     * Idle time that came from the estimation (subset of idleDuration).
+     */
+    private long estimatedIdleDuration;
+
+    public long getEstimatedIdleDuration() {
+        return estimatedIdleDuration;
+    }
+
+    public void setEstimatedIdleDuration(long estimatedIdleDuration) {
+        this.estimatedIdleDuration = estimatedIdleDuration;
+    }
+
+    /**
+     * Stop time that came from the estimation (subset of stopDuration).
+     */
+    private long estimatedStopDuration;
+
+    public long getEstimatedStopDuration() {
+        return estimatedStopDuration;
+    }
+
+    public void setEstimatedStopDuration(long estimatedStopDuration) {
+        this.estimatedStopDuration = estimatedStopDuration;
+    }
+
+    /**
+     * Distance that came from the estimation, in meters (subset of distance).
+     */
+    private double estimatedDistance;
+
+    public double getEstimatedDistance() {
+        return estimatedDistance;
+    }
+
+    public void setEstimatedDistance(double estimatedDistance) {
+        this.estimatedDistance = estimatedDistance;
+    }
+
+    /**
+     * Overall confidence of the estimation, 0.0 to 1.0. Derived from the
+     * amount of historical data backing the estimate and from whether the
+     * language model confirmed the statistical draft.
+     */
+    private double estimateConfidence;
+
+    public double getEstimateConfidence() {
+        return estimateConfidence;
+    }
+
+    public void setEstimateConfidence(double estimateConfidence) {
+        this.estimateConfidence = estimateConfidence;
+    }
+
 }

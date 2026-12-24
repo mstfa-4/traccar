@@ -87,6 +87,12 @@ public class ReportResource extends SimpleObjectResource<Report> {
             "trips", "trips",
             "stops", "stops");
 
+    /*
+     * Performance report modes: "real" (default, only stored data) and
+     * "analytical" (no-data gaps covered by the AI-assisted estimator).
+     */
+    private static final String MODE_ANALYTICAL = "analytical";
+
     @Inject
     private AntennaCoverageReportProvider antennaCoverageReportProvider;
 
@@ -236,11 +242,13 @@ public class ReportResource extends SimpleObjectResource<Report> {
             @QueryParam("deviceId") List<Long> deviceIds,
             @QueryParam("groupId") List<Long> groupIds,
             @QueryParam("from") Date from,
-            @QueryParam("to") Date to) throws StorageException {
+            @QueryParam("to") Date to,
+            @QueryParam("mode") String mode) throws StorageException {
         permissionsService.checkRestriction(getUserId(), UserRestrictions::getDisableReports);
         checkReportRestriction("performance");
         actionLogger.report(request, getUserId(), false, "performance", from, to, deviceIds, groupIds);
-        return performanceReportProvider.getObjects(getUserId(), deviceIds, groupIds, from, to);
+        return performanceReportProvider.getObjects(
+                getUserId(), deviceIds, groupIds, from, to, MODE_ANALYTICAL.equals(mode));
     }
 
     @Path("performance")
@@ -251,12 +259,14 @@ public class ReportResource extends SimpleObjectResource<Report> {
             @QueryParam("groupId") List<Long> groupIds,
             @QueryParam("from") Date from,
             @QueryParam("to") Date to,
+            @QueryParam("mode") String mode,
             @QueryParam("mail") boolean mail) throws StorageException {
         permissionsService.checkRestriction(getUserId(), UserRestrictions::getDisableReports);
         checkReportRestriction("performance");
         return executeReport(getUserId(), mail, stream -> {
             actionLogger.report(request, getUserId(), false, "performance", from, to, deviceIds, groupIds);
-            performanceReportProvider.getExcel(stream, getUserId(), deviceIds, groupIds, from, to);
+            performanceReportProvider.getExcel(
+                    stream, getUserId(), deviceIds, groupIds, from, to, MODE_ANALYTICAL.equals(mode));
         });
     }
 
@@ -268,8 +278,9 @@ public class ReportResource extends SimpleObjectResource<Report> {
             @QueryParam("groupId") final List<Long> groupIds,
             @QueryParam("from") Date from,
             @QueryParam("to") Date to,
+            @QueryParam("mode") String mode,
             @PathParam("type") String type) throws StorageException {
-        return getPerformanceExcel(deviceIds, groupIds, from, to, type.equals("mail"));
+        return getPerformanceExcel(deviceIds, groupIds, from, to, mode, type.equals("mail"));
     }
 
     @Path("route")

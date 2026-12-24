@@ -3108,6 +3108,71 @@ paths:
         '404':
           description: Not found
           content: {}
+  /reports/performance:
+    get:
+      operationId: getReportsPerformance
+      summary: >-
+        Fetch a list of PerformanceReportItems within the time period for the
+        Devices or Groups
+      description: >-
+        At least one _deviceId_ or one _groupId_ must be passed. By default
+        the report is computed from the stored positions only (real mode).
+        With _mode=analytical_ the no-data gaps longer than the no-data
+        threshold are additionally covered by a probabilistic estimate based
+        on the device's own history and, when enabled on the server, the
+        local language model; estimated portions are reported in the
+        estimated* fields. The analytical mode silently degrades to the real
+        report when the AI feature is disabled on the server.
+      tags:
+        - Reports
+      parameters:
+        - name: deviceId
+          in: query
+          style: form
+          schema:
+            type: array
+            items:
+              type: integer
+        - name: groupId
+          in: query
+          style: form
+          schema:
+            type: array
+            items:
+              type: integer
+        - name: from
+          in: query
+          description: in ISO 8601 format. eg. `1963-11-22T18:30:00Z`
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          description: in ISO 8601 format. eg. `1963-11-22T18:30:00Z`
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - name: mode
+          in: query
+          description: >-
+            Report mode: "real" (default) or "analytical" (AI-assisted gap
+            estimation)
+          schema:
+            type: string
+            enum:
+              - real
+              - analytical
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PerformanceReportItem'
   /reports/trips:
     get:
       operationId: getReportsTrips
@@ -4175,6 +4240,31 @@ components:
           type: number
         maxSpeed:
           type: number
+        estimated:
+          type: boolean
+          description: True when the row was produced in analytical mode and contains estimated intervals
+        estimatedNoDataDuration:
+          type: integer
+          format: int64
+          description: Portion of the original no-data time covered by the estimation
+        estimatedMovingDuration:
+          type: integer
+          format: int64
+          description: Moving time that came from the estimation (subset of movingDuration)
+        estimatedIdleDuration:
+          type: integer
+          format: int64
+          description: Idle time that came from the estimation (subset of idleDuration)
+        estimatedStopDuration:
+          type: integer
+          format: int64
+          description: Stop time that came from the estimation (subset of stopDuration)
+        estimatedDistance:
+          type: number
+          description: Distance that came from the estimation, meters (subset of distance)
+        estimateConfidence:
+          type: number
+          description: Overall confidence of the estimation, 0.0 to 1.0
     ShareLink:
       type: object
       properties:

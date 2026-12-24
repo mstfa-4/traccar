@@ -8,6 +8,8 @@ import org.traccar.config.Config;
 import org.traccar.model.Device;
 import org.traccar.model.Position;
 import org.traccar.model.Server;
+import org.traccar.reports.ai.LlmClient;
+import org.traccar.reports.ai.PerformanceGapEstimator;
 import org.traccar.reports.common.ReportUtils;
 import org.traccar.reports.model.PerformanceReportItem;
 import org.traccar.storage.Storage;
@@ -46,7 +48,9 @@ public class PerformanceReportProviderTest extends BaseTest {
         reportUtils = mock(ReportUtils.class);
         // سرور بدون ویژگی خاص؛ همه آستانه‌ها به مقادیر پیش‌فرض کلیدها برمی‌گردند
         when(permissionsService.getServer()).thenReturn(new Server());
-        provider = new PerformanceReportProvider(config, reportUtils, permissionsService, storage);
+        provider = new PerformanceReportProvider(
+                config, reportUtils, permissionsService, storage,
+                new PerformanceGapEstimator(storage, new LlmClient.OllamaClient()));
     }
 
     private Date date(String time) throws ParseException {

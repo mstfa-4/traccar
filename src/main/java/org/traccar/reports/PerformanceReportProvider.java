@@ -19,7 +19,6 @@ import org.jxls.util.JxlsHelper;
 import org.traccar.api.security.PermissionsService;
 import org.traccar.config.Config;
 import org.traccar.config.Keys;
-import org.traccar.helper.DistanceCalculator;
 import org.traccar.helper.UnitsConverter;
 import org.traccar.helper.model.AttributeUtil;
 import org.traccar.helper.model.DeviceUtil;
@@ -28,6 +27,11 @@ import org.traccar.model.Device;
 import org.traccar.model.Group;
 import org.traccar.model.Position;
 import org.traccar.model.User;
+import org.traccar.reports.ai.GapEstimate;
+import org.traccar.reports.ai.IntervalClassifier;
+import org.traccar.reports.ai.NoDataGap;
+import org.traccar.reports.ai.PerformanceAiSettings;
+import org.traccar.reports.ai.PerformanceGapEstimator;
 import org.traccar.reports.common.ReportUtils;
 import org.traccar.reports.common.TripsConfig;
 import org.traccar.reports.model.PerformanceReportItem;
@@ -48,12 +52,25 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
  * "Performance" report: aggregate device activity statistics (moving, idle,
  * power-on, switched-off and no-data durations plus distance and speeds) for
  * the selected devices inside the selected date range.
+ *
+ * Two modes are available:
+ * - the real report is computed purely from the positions stored in the
+ *   database;
+ * - the analytical report additionally covers the no-data intervals with a
+ *   probabilistic estimate (see {@link PerformanceGapEstimator}): every gap
+ *   longer than the no-data threshold, including the time before the first
+ *   and after the last position, is redistributed between moving / idle /
+ * stop based on the device's own behaviour history and, when configured, the
+ * local language model. Estimated portions are tracked in separate fields
+ * so the report stays transparent.
  *
  * Classification of every interval between consecutive positions:
  * - gap longer than the no-data threshold (attribute report.trip.minimalNoDataDuration,
@@ -80,75 +97,47 @@ public class PerformanceReportProvider {
     private final ReportUtils reportUtils;
     private final PermissionsService permissionsService;
     private final Storage storage;
+    private final PerformanceGapEstimator gapEstimator;
 
     @Inject
     public PerformanceReportProvider(
-            Config config, ReportUtils reportUtils, PermissionsService permissionsService, Storage storage) {
+            Config config, ReportUtils reportUtils, PermissionsService permissionsService,
+            Storage storage, PerformanceGapEstimator gapEstimator) {
         this.config = config;
         this.reportUtils = reportUtils;
         this.permissionsService = permissionsService;
         this.storage = storage;
+        this.gapEstimator = gapEstimator;
+    }
+
+    /**
+     * Everything the analytical pass needs about one device: the report row,
+     * the detected no-data gaps and the classification thresholds used for it.
+     */
+    private record DeviceCalculation(
+            PerformanceReportItem item,
+            List<NoDataGap> gaps,
+            long noDataThreshold,
+            double speedThreshold,
+            double motionDistance,
+            boolean ignoreOdometer) {
+
+        private DeviceCalculation() {
+            this(new PerformanceReportItem(), new ArrayList<>(), 0, 0, 0, false);
+        }
+
     }
 
     /**
      * Detects real motion for the interval that follows the given position.
-     * The current position may be null — that is the trailing interval after
-     * the last fix, where only the previous position's own indicators are
-     * available.
-     *
-     * Many devices (e.g. heavy machinery trackers wired without a speed
-     * signal) always report zero speed and never send a motion attribute, so
-     * movement has to be derived from position deltas:
-     * - the speed reported with the previous or the current position, above
-     *   the motion threshold (event.motion.speedThreshold) — considering the
-     *   current position too keeps intervals where the vehicle starts moving
-     *   in the middle of them from being misclassified as stationary;
-     * - an explicit motion attribute on the previous or the current position;
-     * - the distance travelled since the position before the previous one
-     *   (the per-position "distance" attribute maintained by DistanceHandler);
-     * - the geometric displacement between the two fixes of this interval.
-     *   GPS trackers with static navigation often freeze their coordinates
-     *   while relocating (e.g. a machine transported on a trailer with the
-     *   ignition off) and then jump, so the displacement between the endpoints
-     *   of the interval is checked in addition to the previous position's own
-     *   distance attribute.
+     * Delegates to the shared classifier, see {@link IntervalClassifier#isMoving}.
      */
     private boolean isMoving(Position previous, Position current, double speedThreshold, double distanceThreshold) {
-        if (previous.getSpeed() > speedThreshold) {
-            return true;
-        }
-        if (previous.hasAttribute(Position.KEY_MOTION) && previous.getBoolean(Position.KEY_MOTION)) {
-            return true;
-        }
-        if (current != null) {
-            if (current.getSpeed() > speedThreshold) {
-                return true;
-            }
-            if (current.hasAttribute(Position.KEY_MOTION) && current.getBoolean(Position.KEY_MOTION)) {
-                return true;
-            }
-        }
-        if (previous.hasAttribute(Position.KEY_DISTANCE)
-                && previous.getDouble(Position.KEY_DISTANCE) > distanceThreshold) {
-            return true;
-        }
-        if (current == null) {
-            return false;
-        }
-        return previous.getValid() && current.getValid()
-                && DistanceCalculator.distance(previous, current) > distanceThreshold;
+        return IntervalClassifier.isMoving(previous, current, speedThreshold, distanceThreshold);
     }
 
-    private PerformanceReportItem calculateDeviceResult(
+    private DeviceCalculation calculateDeviceResult(
             Device device, String groupName, Date from, Date to) throws StorageException {
-
-        PerformanceReportItem result = new PerformanceReportItem();
-        result.setDeviceId(device.getId());
-        result.setDeviceName(device.getName());
-        result.setImei(device.getUniqueId());
-        result.setGroupName(groupName);
-        result.setStartTime(from);
-        result.setEndTime(to);
 
         var attributeProvider = new AttributeUtil.StorageProvider(config, storage, permissionsService, device);
         TripsConfig tripsConfig = new TripsConfig(attributeProvider);
@@ -157,6 +146,17 @@ public class PerformanceReportProvider {
         double speedThreshold = AttributeUtil.lookup(attributeProvider, Keys.EVENT_MOTION_SPEED_THRESHOLD);
         double motionDistance = AttributeUtil.lookup(
                 attributeProvider, Keys.REPORT_PERFORMANCE_MINIMAL_MOTION_DISTANCE).doubleValue();
+
+        DeviceCalculation calculation = new DeviceCalculation(
+                new PerformanceReportItem(), new ArrayList<>(),
+                noDataThreshold, speedThreshold, motionDistance, ignoreOdometer);
+        PerformanceReportItem result = calculation.item();
+        result.setDeviceId(device.getId());
+        result.setDeviceName(device.getName());
+        result.setImei(device.getUniqueId());
+        result.setGroupName(groupName);
+        result.setStartTime(from);
+        result.setEndTime(to);
 
         Position first = null;
         Position previous = null;
@@ -195,9 +195,17 @@ public class PerformanceReportProvider {
                         // No fix before the range: nothing received between the
                         // start of the range and the first fix.
                         result.setNoDataDuration(result.getNoDataDuration() + interval);
+                        calculation.gaps().add(new NoDataGap(
+                                cursor, positionTime,
+                                IntervalClassifier.stateOf(leading, speedThreshold),
+                                IntervalClassifier.stateOf(position, speedThreshold)));
                     } else if (interval > noDataThreshold) {
                         // No data received during the whole gap.
                         result.setNoDataDuration(result.getNoDataDuration() + interval);
+                        calculation.gaps().add(new NoDataGap(
+                                cursor, positionTime,
+                                IntervalClassifier.stateOf(previous, speedThreshold),
+                                IntervalClassifier.stateOf(position, speedThreshold)));
                     } else if (isMoving(previous, position, speedThreshold, motionDistance)) {
                         // Real movement wins over the ignition state, so a
                         // machine relocated with the ignition off (e.g. on a
@@ -244,6 +252,11 @@ public class PerformanceReportProvider {
                 }
             } else {
                 result.setNoDataDuration(result.getNoDataDuration() + trailing);
+                Position beforeGap = previous != null ? previous : leading;
+                calculation.gaps().add(new NoDataGap(
+                        cursor, to.getTime(),
+                        IntervalClassifier.stateOf(beforeGap, speedThreshold),
+                        null));
             }
         }
 
@@ -259,7 +272,7 @@ public class PerformanceReportProvider {
             }
         }
 
-        return result;
+        return calculation;
     }
 
     private Map<Long, String> getGroupNames(long userId) throws StorageException {
@@ -276,14 +289,111 @@ public class PerformanceReportProvider {
     public Collection<PerformanceReportItem> getObjects(
             long userId, Collection<Long> deviceIds, Collection<Long> groupIds,
             Date from, Date to) throws StorageException {
+        return getObjects(userId, deviceIds, groupIds, from, to, false);
+    }
+
+    /**
+     * Builds the report. With {@code analytical} the no-data gaps are covered
+     * by the hybrid estimator; when the AI feature is disabled on the server
+     * the call silently degrades to the real report.
+     */
+    public Collection<PerformanceReportItem> getObjects(
+            long userId, Collection<Long> deviceIds, Collection<Long> groupIds,
+            Date from, Date to, boolean analytical) throws StorageException {
         reportUtils.checkPeriodLimit(from, to);
+
+        PerformanceAiSettings settings = analytical
+                ? PerformanceAiSettings.from(config, permissionsService.getServer())
+                : null;
+        boolean useAi = settings != null && settings.isEnabled();
 
         Map<Long, String> groupNames = getGroupNames(userId);
         ArrayList<PerformanceReportItem> result = new ArrayList<>();
+        Map<Long, DeviceCalculation> calculations = new LinkedHashMap<>();
+
         for (Device device : DeviceUtil.getAccessibleDevices(storage, userId, deviceIds, groupIds)) {
-            result.add(calculateDeviceResult(device, groupNames.get(device.getGroupId()), from, to));
+            DeviceCalculation calculation = calculateDeviceResult(
+                    device, groupNames.get(device.getGroupId()), from, to);
+            result.add(calculation.item());
+            if (useAi && !calculation.gaps().isEmpty()) {
+                calculations.put(device.getId(), calculation);
+            }
         }
+
+        if (!calculations.isEmpty()) {
+            List<PerformanceGapEstimator.DeviceGapInput> inputs = new ArrayList<>();
+            for (DeviceCalculation calculation : calculations.values()) {
+                inputs.add(new PerformanceGapEstimator.DeviceGapInput(
+                        calculation.item().getDeviceId(), calculation.item().getDeviceName(),
+                        calculation.gaps(), calculation.noDataThreshold(),
+                        calculation.speedThreshold(), calculation.motionDistance()));
+            }
+            Map<Long, List<GapEstimate>> estimates =
+                    gapEstimator.estimate(inputs, from, settings);
+            for (PerformanceReportItem item : result) {
+                DeviceCalculation calculation = calculations.get(item.getDeviceId());
+                if (calculation != null) {
+                    applyEstimates(item, calculation.gaps,
+                            estimates.get(item.getDeviceId()), calculation.ignoreOdometer());
+                }
+            }
+        }
+
         return result;
+    }
+
+    /**
+     * Merges the gap estimates into one report row: the estimated durations
+     * are added to moving / idle / stop, subtracted from the no-data time and
+     * tracked separately, so the four main fields still add up to the whole
+     * range while the estimated portion remains visible.
+     */
+    private void applyEstimates(PerformanceReportItem item, List<NoDataGap> gaps,
+            List<GapEstimate> estimates, boolean ignoreOdometer) {
+        if (estimates == null || estimates.isEmpty() || estimates.size() != gaps.size()) {
+            return;
+        }
+        long estimatedMoving = 0;
+        long estimatedIdle = 0;
+        long estimatedStop = 0;
+        double estimatedDistance = 0;
+        double confidenceWeighted = 0;
+        long covered = 0;
+        for (int index = 0; index < gaps.size(); index++) {
+            GapEstimate estimate = estimates.get(index);
+            estimatedMoving += estimate.getMovingDuration();
+            estimatedIdle += estimate.getIdleDuration();
+            estimatedStop += estimate.getStopDuration();
+            estimatedDistance += estimate.getEstimatedDistance();
+            long gapDuration = gaps.get(index).getDuration();
+            confidenceWeighted += estimate.getConfidence() * gapDuration;
+            covered += gapDuration;
+        }
+
+        item.setMovingDuration(item.getMovingDuration() + estimatedMoving);
+        item.setIdleDuration(item.getIdleDuration() + estimatedIdle);
+        item.setStopDuration(item.getStopDuration() + estimatedStop);
+        item.setNoDataDuration(Math.max(0, item.getNoDataDuration() - covered));
+        item.setEstimated(true);
+        item.setEstimatedNoDataDuration(covered);
+        item.setEstimatedMovingDuration(estimatedMoving);
+        item.setEstimatedIdleDuration(estimatedIdle);
+        item.setEstimatedStopDuration(estimatedStop);
+
+        double currentDistance = item.getDistance();
+        double newDistance = ignoreOdometer
+                ? currentDistance + estimatedDistance
+                : Math.max(currentDistance, currentDistance + estimatedDistance);
+        item.setEstimatedDistance(newDistance - currentDistance);
+        item.setDistance(newDistance);
+
+        if (covered > 0) {
+            item.setEstimateConfidence(confidenceWeighted / covered);
+        }
+        if (item.getPowerOnDuration() > 0) {
+            double poweredSeconds = item.getPowerOnDuration() / 1000.0;
+            item.setAverageSpeed(UnitsConverter.knotsFromMps(item.getDistance() / poweredSeconds));
+        }
     }
 
     /**
@@ -299,7 +409,7 @@ public class PerformanceReportProvider {
 
         ArrayList<PerformanceReportItem> result = new ArrayList<>();
         for (Device device : devices) {
-            result.add(calculateDeviceResult(device, null, from, to));
+            result.add(calculateDeviceResult(device, null, from, to).item);
         }
         return result;
     }
@@ -307,7 +417,14 @@ public class PerformanceReportProvider {
     public void getExcel(OutputStream outputStream,
             long userId, Collection<Long> deviceIds, Collection<Long> groupIds,
             Date from, Date to) throws StorageException, IOException {
-        Collection<PerformanceReportItem> performances = getObjects(userId, deviceIds, groupIds, from, to);
+        getExcel(outputStream, userId, deviceIds, groupIds, from, to, false);
+    }
+
+    public void getExcel(OutputStream outputStream,
+            long userId, Collection<Long> deviceIds, Collection<Long> groupIds,
+            Date from, Date to, boolean analytical) throws StorageException, IOException {
+        Collection<PerformanceReportItem> performances =
+                getObjects(userId, deviceIds, groupIds, from, to, analytical);
 
         File file = Paths.get(config.getString(Keys.TEMPLATES_ROOT), "export", "performance.xlsx").toFile();
         try (InputStream inputStream = new FileInputStream(file)) {

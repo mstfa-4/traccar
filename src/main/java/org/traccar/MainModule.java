@@ -97,6 +97,7 @@ import org.traccar.mail.MailManager;
 import org.traccar.mail.SmtpMailManager;
 import org.traccar.mapmatcher.MapMatcher;
 import org.traccar.mapmatcher.TraccarMapMatcher;
+import org.traccar.reports.ai.LlmClient;
 import org.traccar.session.cache.CacheManager;
 import org.traccar.sms.HttpSmsClient;
 import org.traccar.sms.SmsManager;
@@ -132,6 +133,13 @@ public class MainModule extends AbstractModule {
         bind(Config.class).asEagerSingleton();
         bind(Timer.class).toProvider(() -> new HashedWheelTimer(
                 Thread.ofPlatform().daemon().name("Timer").factory())).in(Scopes.SINGLETON);
+
+        /*
+         * Language model client for the analytical performance report. Bound
+         * to the native Ollama implementation; the concrete model and endpoint
+         * are resolved per request from the server settings.
+         */
+        bind(LlmClient.class).to(LlmClient.OllamaClient.class).in(Scopes.SINGLETON);
     }
 
     @Singleton

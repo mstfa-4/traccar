@@ -1834,6 +1834,81 @@ public final class Keys {
             List.of(KeyType.CONFIG, KeyType.DEVICE),
             50L);
 
+    /*
+     * Analytical (AI-assisted) performance report. All keys below can be set in
+     * the configuration file and, more importantly, overridden at runtime from
+     * the "AI settings" card on the server settings page: values stored in the
+     * server attributes (database) always win over the config file, so the
+     * administrator can switch the model or the strategy without restarting
+     * the service.
+     */
+
+    /**
+     * Master switch of the analytical performance report. When disabled, the
+     * "analytical" mode of the performance report falls back to the plain
+     * real-data report and the frontend hides the mode toggle.
+     */
+    public static final ConfigKey<Boolean> REPORT_PERFORMANCE_AI_ENABLE = new BooleanConfigKey(
+            "report.performance.ai.enable",
+            List.of(KeyType.CONFIG),
+            false);
+
+    /**
+     * Ollama model tag used for gap estimation (e.g. "qwen2.5:7b"). Any model
+     * pulled on the server with "ollama pull ..." can be used; changing this
+     * value takes effect on the next report request.
+     */
+    public static final ConfigKey<String> REPORT_PERFORMANCE_AI_MODEL = new StringConfigKey(
+            "report.performance.ai.model",
+            List.of(KeyType.CONFIG),
+            "qwen2.5:7b");
+
+    /**
+     * Base URL of the Ollama (or OpenAI-compatible) service. Default is the
+     * standard local Ollama port on the same machine.
+     */
+    public static final ConfigKey<String> REPORT_PERFORMANCE_AI_URL = new StringConfigKey(
+            "report.performance.ai.url",
+            List.of(KeyType.CONFIG),
+            "http://127.0.0.1:11434");
+
+    /**
+     * Estimation strategy: "hybrid" (statistical draft refined by the language
+     * model, recommended), "llm" (language model only) or "statistical"
+     * (history-based calculation only, no language model involved).
+     */
+    public static final ConfigKey<String> REPORT_PERFORMANCE_AI_STRATEGY = new StringConfigKey(
+            "report.performance.ai.strategy",
+            List.of(KeyType.CONFIG),
+            "hybrid");
+
+    /**
+     * Sampling temperature for the language model. Low values keep the output
+     * deterministic; 0.2 is a good default for estimation tasks.
+     */
+    public static final ConfigKey<Double> REPORT_PERFORMANCE_AI_TEMPERATURE = new DoubleConfigKey(
+            "report.performance.ai.temperature",
+            List.of(KeyType.CONFIG),
+            0.2);
+
+    /**
+     * Timeout of a single language model request, in seconds. When exceeded,
+     * the gap is estimated from the statistical baseline only.
+     */
+    public static final ConfigKey<Long> REPORT_PERFORMANCE_AI_TIMEOUT = new LongConfigKey(
+            "report.performance.ai.timeout",
+            List.of(KeyType.CONFIG),
+            30L);
+
+    /**
+     * Number of past days of device history used to build the hour-of-day
+     * behaviour profile for the statistical baseline.
+     */
+    public static final ConfigKey<Long> REPORT_PERFORMANCE_AI_HISTORY_DAYS = new LongConfigKey(
+            "report.performance.ai.historyDays",
+            List.of(KeyType.CONFIG),
+            14L);
+
     /**
      * Ignore odometer value reported by the device and use server-calculated total distance instead. This is useful
      * if device reports invalid or zero odometer values.
