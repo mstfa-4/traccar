@@ -15,6 +15,7 @@
  */
 package org.traccar.reports.ai;
 
+import jakarta.json.JsonArray;
 import jakarta.json.JsonException;
 import jakarta.json.JsonObject;
 import java.io.IOException;
@@ -25,6 +26,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Minimal client for a chat-completion style language model endpoint. The
@@ -44,6 +47,19 @@ public interface LlmClient {
      */
     String complete(PerformanceAiSettings settings, String systemPrompt, String userPrompt)
             throws LlmException;
+
+    /**
+     * Lists the models installed on the model service ("GET /api/tags" on a
+     * native Ollama instance). Used by the admin "check connection" action in
+     * the server settings card, so the response always reaches the UI as a
+     * plain list of model names.
+     *
+     * @param baseUrl service base URL, for example http://127.0.0.1:11434
+     * @param timeoutSeconds request timeout in seconds
+     * @return the model names available on the service
+     * @throws LlmException on connection errors, timeouts or invalid responses
+     */
+    List<String> listModels(String baseUrl, int timeoutSeconds) throws LlmException;
 
     /**
      * Ollama native implementation. Uses the plain JDK HTTP client so that no
@@ -99,6 +115,56 @@ public interface LlmClient {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new LlmException("LLM request interrupted", e);
+            }
+        }
+
+        @Override
+        public List<String> listModels(String baseUrl, int timeoutSeconds) throws LlmException {
+            if (baseUrl == null || baseUrl.isBlank()) {
+                throw new LlmException("Service URL is not configured");
+            }
+            HttpRequest request;
+            try {
+                request = HttpRequest.newBuilder()
+                        .uri(URI.create(trimTrailingSlash(baseUrl) + "/api/tags"))
+                        .timeout(Duration.ofSeconds(Math.max(1, timeoutSeconds)))
+                        .GET()
+                        .build();
+            } catch (IllegalArgumentException e) {
+                throw new LlmException("Invalid service URL: " + e.getMessage(), e);
+            }
+            try {
+                HttpResponse<String> response = httpClient.send(
+                        request, HttpResponse.BodyHandlers.ofString());
+                if (response.statusCode() != 200) {
+                    throw new LlmException("LLM service returned HTTP " + response.statusCode());
+                }
+                JsonObject json = jakarta.json.Json.createReader(
+                        new StringReader(response.body())).readObject();
+                List<String> models = new ArrayList<>();
+                JsonArray array = json.getJsonArray("models");
+                if (array != null) {
+                    for (int i = 0; i < array.size(); i++) {
+                        JsonObject model = array.getJsonObject(i);
+                        String name = model.getString("name", null);
+                        if (name == null) {
+                            name = model.getString("model", null);
+                        }
+                        if (name != null && !name.isBlank()) {
+                            models.add(name);
+                        }
+                    }
+                }
+                return models;
+            } catch (HttpTimeoutException e) {
+                throw new LlmException("LLM request timed out", e);
+            } catch (IOException e) {
+                throw new LlmException("LLM request failed: " + e.getMessage(), e);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new LlmException("LLM request interrupted", e);
+            } catch (JsonException e) {
+                throw new LlmException("Invalid LLM response JSON: " + e.getMessage(), e);
             }
         }
 

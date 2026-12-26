@@ -98,6 +98,15 @@ public class PerformanceGapEstimatorTest extends BaseTest {
             }
             return answer;
         }
+
+        @Override
+        public List<String> listModels(String baseUrl, int timeoutSeconds)
+                throws LlmException {
+            if (fail) {
+                throw new LlmException("simulated failure");
+            }
+            return List.of();
+        }
     }
 
     private PerformanceGapEstimator estimatorWith(LlmClient client) {

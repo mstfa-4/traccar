@@ -3173,6 +3173,55 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/PerformanceReportItem'
+  /reports/performance/ai-test:
+    get:
+      operationId: getReportsPerformanceAiTest
+      summary: Check the connection to the analytical report model service
+      description: >-
+        Admin-only connectivity check for the language model service used by
+        the analytical performance report (Ollama by default). The request is
+        executed by the server, not by the browser, because the configured
+        service URL is only reachable from the server host. Returns the list
+        of models installed on the service. The response always has HTTP
+        status 200: the "ok" field indicates the result and "error" carries a
+        readable failure reason. The optional url query parameter overrides
+        the stored service URL, allowing it to be tested before saving.
+      tags:
+        - Reports
+      parameters:
+        - name: url
+          in: query
+          description: >-
+            Optional service base URL override, for example
+            `http://127.0.0.1:11434`. When omitted, the stored server setting
+            report.performance.ai.url is used.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    description: true when the model service is reachable
+                  models:
+                    type: array
+                    description: model names installed on the service
+                    items:
+                      type: string
+                  error:
+                    type: string
+                    description: failure reason, present when ok is false
+        '401':
+          description: Unauthorized
+          content: {}
+        '403':
+          description: Only administrators are allowed to run the check
+          content: {}
   /reports/trips:
     get:
       operationId: getReportsTrips

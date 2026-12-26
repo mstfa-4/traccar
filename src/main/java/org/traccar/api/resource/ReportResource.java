@@ -17,6 +17,7 @@
 package org.traccar.api.resource;
 
 import org.traccar.api.SimpleObjectResource;
+import org.traccar.config.Config;
 import org.traccar.helper.LogAction;
 import org.traccar.model.Event;
 import org.traccar.model.Position;
@@ -32,6 +33,8 @@ import org.traccar.reports.RouteReportProvider;
 import org.traccar.reports.StopsReportProvider;
 import org.traccar.reports.SummaryReportProvider;
 import org.traccar.reports.TripsReportProvider;
+import org.traccar.reports.ai.LlmClient;
+import org.traccar.reports.ai.PerformanceAiSettings;
 import org.traccar.reports.common.ReportExecutor;
 import org.traccar.reports.common.ReportMailer;
 import org.traccar.reports.model.AntennaCoverageReport;
@@ -62,6 +65,7 @@ import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.StreamingOutput;
 import java.util.Collection;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -125,6 +129,12 @@ public class ReportResource extends SimpleObjectResource<Report> {
 
     @Inject
     private ReportMailer reportMailer;
+
+    @Inject
+    private LlmClient llmClient;
+
+    @Inject
+    private Config config;
 
     @Inject
     private LogAction actionLogger;
@@ -281,6 +291,45 @@ public class ReportResource extends SimpleObjectResource<Report> {
             @QueryParam("mode") String mode,
             @PathParam("type") String type) throws StorageException {
         return getPerformanceExcel(deviceIds, groupIds, from, to, mode, type.equals("mail"));
+    }
+
+    /**
+     * Connectivity check for the analytical performance report model service
+     * (Ollama or any compatible endpoint). The check is executed on the server
+     * — not in the browser — because the configured service URL (for example
+     * http://127.0.0.1:11434) is only reachable from the server host. The
+     * response is always JSON: {"ok":true,"models":[...]} when the service is
+     * reachable, otherwise {"ok":false,"error":"..."} with a readable cause,
+     * so the admin UI never has to interpret raw HTTP failures. An optional
+     * "url" query parameter overrides the stored URL, allowing the value to
+     * be tested before it is saved.
+     */
+    @Path("performance/ai-test")
+    @GET
+    public Map<String, Object> testPerformanceAi(
+            @QueryParam("url") String url) throws StorageException {
+        permissionsService.checkAdmin(getUserId());
+        PerformanceAiSettings settings = PerformanceAiSettings.from(
+                config, permissionsService.getServer());
+        String targetUrl = url != null && !url.isBlank() ? url.trim() : settings.getUrl();
+        Map<String, Object> result = new LinkedHashMap<>();
+        if (targetUrl == null || targetUrl.isBlank()) {
+            result.put("ok", false);
+            result.put("models", List.of());
+            result.put("error", "Service URL is not configured");
+            return result;
+        }
+        try {
+            List<String> models = llmClient.listModels(
+                    targetUrl, Math.min(settings.getTimeoutSeconds(), 15));
+            result.put("ok", true);
+            result.put("models", models);
+        } catch (LlmClient.LlmException e) {
+            result.put("ok", false);
+            result.put("models", List.of());
+            result.put("error", e.getMessage());
+        }
+        return result;
     }
 
     @Path("route")
