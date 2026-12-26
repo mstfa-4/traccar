@@ -96,6 +96,22 @@ public class BackupResource extends BaseResource {
     @Inject
     private Config config;
 
+    /*
+     * Requirement #3: the backups page and every operation on it (list,
+     * download, delete, manual run, options) belong exclusively to the
+     * first-created administrator account (user id 1). Other administrators
+     * (user id != 1) receive 403 even though they pass checkAdmin.
+     */
+    private void checkPrimaryAdmin() throws StorageException {
+        permissionsService.checkAdmin(getUserId());
+        if (getUserId() != 1) {
+            LOGGER.warn("Backups access denied for non-primary administrator user {}", getUserId());
+            throw new WebApplicationException(
+                    "Backup management is restricted to the primary administrator",
+                    Response.Status.FORBIDDEN);
+        }
+    }
+
     private File getBackupDirectory() throws IOException {
         String path = config.getString("backup.path");
         if (path == null || path.isBlank()) {
@@ -369,7 +385,7 @@ public class BackupResource extends BaseResource {
 
     @GET
     public List<Map<String, Object>> get() throws StorageException, IOException {
-        permissionsService.checkAdmin(getUserId());
+        checkPrimaryAdmin();
 
         List<Map<String, Object>> result = new ArrayList<>();
         File[] files = getBackupDirectory().listFiles((dir, name) -> name.endsWith(".tar.gz"));
@@ -389,14 +405,14 @@ public class BackupResource extends BaseResource {
     @GET
     @Path("progress")
     public Map<String, Object> progress() throws StorageException, IOException {
-        permissionsService.checkAdmin(getUserId());
+        checkPrimaryAdmin();
         return readProgress();
     }
 
     @GET
     @Path("options")
     public Map<String, Object> getOptions() throws StorageException {
-        permissionsService.checkAdmin(getUserId());
+        checkPrimaryAdmin();
         return optionsMap(readIncludeOfflineMapsFlag());
     }
 
@@ -405,7 +421,7 @@ public class BackupResource extends BaseResource {
     @Consumes(MediaType.APPLICATION_JSON)
     public Map<String, Object> updateOptions(Map<String, Object> settings)
             throws StorageException, IOException {
-        permissionsService.checkAdmin(getUserId());
+        checkPrimaryAdmin();
 
         Object value = settings != null ? settings.get("includeOfflineMaps") : null;
         if (!(value instanceof Boolean includeOfflineMaps)) {
@@ -420,7 +436,7 @@ public class BackupResource extends BaseResource {
     @POST
     @Path("run")
     public Response run() throws StorageException, IOException {
-        permissionsService.checkAdmin(getUserId());
+        checkPrimaryAdmin();
 
         File directory = getBackupDirectory();
         File script = requireBackupScript();
@@ -519,7 +535,7 @@ public class BackupResource extends BaseResource {
     @Produces(MediaType.APPLICATION_OCTET_STREAM)
     public Response download(@PathParam("name") String name,
             @HeaderParam("Range") String range) throws StorageException, IOException {
-        permissionsService.checkAdmin(getUserId());
+        checkPrimaryAdmin();
 
         if (name == null || !SAFE_NAME.matcher(name).matches() || !name.endsWith(".tar.gz")) {
             throw new WebApplicationException(Response.status(Response.Status.NOT_FOUND).build());
@@ -601,7 +617,15 @@ public class BackupResource extends BaseResource {
                 })
                 .header("Content-Disposition", "attachment; filename=\"" + file.getName() + "\"")
                 .header("Content-Length", contentLength)
-                .header("Accept-Ranges", "bytes");
+                .header("Accept-Ranges", "bytes")
+                /*
+                 * Large multi-gigabyte archives used to break when deployed
+                 * behind a reverse proxy/CDN that buffers the whole entity
+                 * before flushing. These headers disable proxy buffering and
+                 * stop the browser from sniffing the binary content.
+                 */
+                .header("X-Accel-Buffering", "no")
+                .header("X-Content-Type-Options", "nosniff");
         if (partial) {
             response = response
                     .status(Response.Status.PARTIAL_CONTENT)
@@ -624,7 +648,7 @@ public class BackupResource extends BaseResource {
     @Path("{name}")
     public Map<String, Object> delete(@PathParam("name") String name)
             throws StorageException, IOException {
-        permissionsService.checkAdmin(getUserId());
+        checkPrimaryAdmin();
 
         if (name == null || !SAFE_NAME.matcher(name).matches() || !name.endsWith(".tar.gz")) {
             throw new BadRequestException("Invalid backup file name");

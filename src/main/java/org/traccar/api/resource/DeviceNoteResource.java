@@ -36,7 +36,11 @@ import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 @Path("device-notes")
 @Produces(MediaType.APPLICATION_JSON)
@@ -79,6 +83,47 @@ public class DeviceNoteResource extends BaseResource {
 
         entity.setId(storage.addObject(entity, new Request(new Columns.Exclude("id"))));
         return Response.ok(entity).build();
+    }
+
+    /*
+     * Requirement #4: the dashboard shows a red notification badge with the
+     * number of saved notes on each device row. This endpoint returns the
+     * note count per device in a single request instead of one request per
+     * device. Non-administrator users only receive counts for the devices
+     * they have permission to read (same rule as the devices endpoint).
+     */
+    @GET
+    @Path("counts")
+    public Map<Long, Long> getCounts() throws StorageException {
+        long userId = getUserId();
+
+        Set<Long> visibleDevices = new HashSet<>();
+        if (permissionsService.getUser(userId).getAdministrator()) {
+            try (var stream = storage.getObjectsStream(Device.class,
+                    new Request(new Columns.Include("id")))) {
+                stream.forEach(device -> visibleDevices.add(device.getId()));
+            }
+        } else {
+            try (var stream = storage.getObjectsStream(Device.class,
+                    new Request(
+                            new Columns.Include("id"),
+                            new Condition.Permission(User.class, userId, Device.class)))) {
+                stream.forEach(device -> visibleDevices.add(device.getId()));
+            }
+        }
+
+        Map<Long, Long> counts = new HashMap<>();
+        if (!visibleDevices.isEmpty()) {
+            try (var stream = storage.getObjectsStream(DeviceNote.class,
+                    new Request(new Columns.Include("id", "deviceId")))) {
+                stream.forEach(note -> {
+                    if (visibleDevices.contains(note.getDeviceId())) {
+                        counts.merge(note.getDeviceId(), 1L, Long::sum);
+                    }
+                });
+            }
+        }
+        return counts;
     }
 
 }
