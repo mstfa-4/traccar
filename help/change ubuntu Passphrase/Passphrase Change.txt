@@ -1,0 +1,10 @@
+تغییر رمز رمزنگاری Passphrase دیسک (رمز قبل از Boot)
+مرحله ۱: پیدا کردن نام دستگاه رمزنگاری‌شده
+lsblk -f
+مرحله ۲: تهیه پشتیبان از هدر LUKS (اکیداً توصیه می‌شود)
+sudo cryptsetup luksHeaderBackup --header-backup-file luks-header-backup.img /dev/DEVICE
+(فایل در home/USER ذخیره سازی میشود و با دستور sudo rm -i /home/mustafa/luks-header-backup.img حذف میشود)
+2.1. افزودن رمز جدید:
+sudo cryptsetup luksAddKey /dev/DEVICE
+2.2. حذف رمز قدیمی (پس از اطمینان از کارکرد رمز جدید):
+sudo cryptsetup luksRemoveKey /dev/DEVICE
